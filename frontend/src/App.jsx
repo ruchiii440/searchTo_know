@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
 import "./App.css";
 import { fetchWord } from "./api";
+import Flashcards from "./Flashcards";
 
+// Turn a Date into a "YYYY-MM-DD" string in the user's local time
 function dayKey(date = new Date()) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
@@ -9,6 +11,7 @@ function dayKey(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
+// Count consecutive days with activity, ending today (or yesterday if today has none yet)
 function calculateStreak(days) {
   const set = new Set(days);
   let streak = 0;
@@ -31,24 +34,33 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Load saved history once when the page opens
   const [history, setHistory] = useState(() => {
     const saved = localStorage.getItem("searchHistory");
     return saved ? JSON.parse(saved) : [];
   });
-   // Days on which the user searched, one entry per day
+
   const [activeDays, setActiveDays] = useState(() => {
     const saved = localStorage.getItem("activeDays");
     return saved ? JSON.parse(saved) : [];
   });
 
-  // Save history whenever it changes
+  // Saved words for flashcards: { word, meaning, known }
+  const [deck, setDeck] = useState(() => {
+    const saved = localStorage.getItem("deck");
+    return saved ? JSON.parse(saved) : [];
+  });
+
   useEffect(() => {
     localStorage.setItem("searchHistory", JSON.stringify(history));
   }, [history]);
-   useEffect(() => {
+
+  useEffect(() => {
     localStorage.setItem("activeDays", JSON.stringify(activeDays));
   }, [activeDays]);
+
+  useEffect(() => {
+    localStorage.setItem("deck", JSON.stringify(deck));
+  }, [deck]);
 
   const streak = calculateStreak(activeDays);
 
@@ -57,11 +69,10 @@ function App() {
     setError("");
     setEntry(null);
 
-    // Newest first, no duplicates, keep the last 10
     setHistory((prev) =>
       [word, ...prev.filter((w) => w.toLowerCase() !== word.toLowerCase())].slice(0, 10)
     );
-      // Record today as an active day, once only
+
     const today = dayKey();
     setActiveDays((prev) => (prev.includes(today) ? prev : [...prev, today]));
 
@@ -94,6 +105,12 @@ function App() {
   const meaning = entry?.meanings?.[0];
   const definition = meaning?.definitions?.[0]?.definition;
   const audioUrl = entry?.phonetics?.find((p) => p.audio)?.audio;
+  const isSaved = entry ? deck.some((c) => c.word === entry.word) : false;
+
+  function saveToDeck() {
+    if (!entry || !definition || isSaved) return;
+    setDeck((prev) => [...prev, { word: entry.word, meaning: definition, known: false }]);
+  }
 
   function playPronunciation() {
     if (audioUrl) {
@@ -140,7 +157,12 @@ function App() {
         <div className="result">
           <h2>{entry.word}</h2>
           {entry.phonetic && <p className="muted">{entry.phonetic}</p>}
-          <button onClick={playPronunciation}>Play pronunciation</button>
+          <div className="result-actions">
+            <button onClick={playPronunciation}>Play pronunciation</button>
+            <button onClick={saveToDeck} disabled={isSaved || !definition}>
+              {isSaved ? "Saved" : "Save to deck"}
+            </button>
+          </div>
           {meaning && (
             <p className="muted">
               <em>{meaning.partOfSpeech}</em>
@@ -149,6 +171,8 @@ function App() {
           {definition && <p>{definition}</p>}
         </div>
       )}
+
+      <Flashcards deck={deck} onUpdate={setDeck} />
 
       {history.length > 0 && (
         <div className="history">

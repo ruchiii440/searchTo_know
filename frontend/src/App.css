@@ -66,3 +66,33 @@ button {
   margin-top: 8px;
   color: #444;
 }
+
+.result-actions {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.flashcards {
+  margin-top: 32px;
+  text-align: center;
+}
+
+.card {
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  padding: 32px 16px;
+  margin: 12px 0;
+  cursor: pointer;
+  min-height: 120px;
+}
+
+.card-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.small {
+  font-size: 13px;
+}
