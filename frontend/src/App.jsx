@@ -9,6 +9,7 @@ import {
   getActiveDays,
   getDeck,
   addDeckCard,
+  getProfile,
 } from "./api";
 import Flashcards from "./Flashcards";
 
@@ -47,18 +48,21 @@ function App() {
   const [activeDays, setActiveDays] = useState([]);
   // Saved words for flashcards: { word, meaning, box, nextReview, savedOn }
   const [deck, setDeck] = useState([]);
+  const [profile, setProfile] = useState(null);
 
   useEffect(() => {
     async function loadData() {
       try {
-        const [savedHistory, savedDays, savedDeck] = await Promise.all([
+        const [savedHistory, savedDays, savedDeck, savedProfile] = await Promise.all([
           getHistory(),
           getActiveDays(),
           getDeck(),
+          getProfile(),
         ]);
         setHistory(savedHistory);
         setActiveDays(savedDays);
         setDeck(savedDeck);
+        setProfile(savedProfile);
       } catch {
         setError("Could not load saved data from the server.");
       }
@@ -66,6 +70,15 @@ function App() {
 
     loadData();
   }, []);
+
+  async function refreshProfile() {
+    try {
+      const updated = await getProfile();
+      setProfile(updated);
+    } catch {
+      // Keep the existing profile displayed if refresh fails
+    }
+  }
 
   const streak = calculateStreak(activeDays);
 
@@ -87,6 +100,7 @@ function App() {
       setActiveDays((prev) =>
         prev.includes(savedDay.day) ? prev : [...prev, savedDay.day]
       );
+      await refreshProfile();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -111,6 +125,7 @@ function App() {
     try {
       await clearHistory();
       setHistory([]);
+      await refreshProfile();
     } catch (err) {
       setError(err.message);
     }
@@ -139,6 +154,7 @@ function App() {
       setDeck((prev) =>
         prev.some((c) => c.word === savedCard.word) ? prev : [...prev, savedCard]
       );
+      await refreshProfile();
     } catch (err) {
       setError(err.message);
     }
@@ -203,7 +219,34 @@ function App() {
         </div>
       )}
 
-      <Flashcards deck={deck} onUpdate={setDeck} />
+      <Flashcards
+        deck={deck}
+        onUpdate={(updatedDeck) => {
+          setDeck(updatedDeck);
+          refreshProfile();
+        }}
+      />
+
+      {profile && (
+        <div className="history">
+          <h3>This week</h3>
+          <ul>
+            <li>Words searched: <strong>{profile.words_searched_this_week}</strong></li>
+            <li>Words saved: <strong>{profile.words_saved_this_week}</strong></li>
+            <li>Cards reviewed: <strong>{profile.cards_reviewed_this_week}</strong></li>
+            <li>Study days: <strong>{profile.study_days_this_week}</strong></li>
+            <li>
+              Current streak: <strong>{profile.current_streak}</strong>{" "}
+              {profile.current_streak === 1 ? "day" : "days"}
+            </li>
+          </ul>
+          <p className="muted">
+            {profile.total_active_days >= 3 && profile.most_active_weekday
+              ? `You study most on ${profile.most_active_weekday}s.`
+              : "Keep studying to see your pattern."}
+          </p>
+        </div>
+      )}
 
       {history.length > 0 && (
         <div className="history">

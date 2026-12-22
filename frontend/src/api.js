@@ -107,3 +107,7 @@ export async function updateDeckCard(word, updates) {
   );
   return formatCard(updated);
 }
+
+export async function getProfile() {
+  return request("/api/profile", {}, "Could not load weekly study profile.");
+}
