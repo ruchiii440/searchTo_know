@@ -1,23 +1,33 @@
-import { useState } from "react";
-import { fetchWord } from "./api";
+import { useState, useEffect } from "react";
 import "./App.css";
+import { fetchWord } from "./api";
 
 function App() {
   const [input, setInput] = useState("");
-  const [submittedWord, setSubmittedWord] = useState("");
   const [entry, setEntry] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function handleSubmit(event) {
-    event.preventDefault(); // stop the page from reloading
-    const word=input.trim();
-    if(!word) return;
+  // Load saved history once when the page opens
+  const [history, setHistory] = useState(() => {
+    const saved = localStorage.getItem("searchHistory");
+    return saved ? JSON.parse(saved) : [];
+  });
 
+  // Save history whenever it changes
+  useEffect(() => {
+    localStorage.setItem("searchHistory", JSON.stringify(history));
+  }, [history]);
+
+  async function runSearch(word) {
     setLoading(true);
     setError("");
     setEntry(null);
-    setSubmittedWord(input.trim());
+
+    // Newest first, no duplicates, keep the last 10
+    setHistory((prev) =>
+      [word, ...prev.filter((w) => w.toLowerCase() !== word.toLowerCase())].slice(0, 10)
+    );
 
     try {
       const data = await fetchWord(word);
@@ -28,8 +38,44 @@ function App() {
       setLoading(false);
     }
   }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    const word = input.trim();
+    if (!word) return;
+    runSearch(word);
+  }
+
+  function searchFromHistory(word) {
+    setInput(word);
+    runSearch(word);
+  }
+
+  function clearHistory() {
+    setHistory([]);
+  }
+
   const meaning = entry?.meanings?.[0];
   const definition = meaning?.definitions?.[0]?.definition;
+  const audioUrl = entry?.phonetics?.find((p) => p.audio)?.audio;
+
+  function playPronunciation() {
+    if (audioUrl) {
+      const src = audioUrl.startsWith("//") ? `https:${audioUrl}` : audioUrl;
+      const audio = new Audio(src);
+      audio.play().catch(() => speakWord());
+    } else {
+      speakWord();
+    }
+  }
+
+  function speakWord() {
+    if (!("speechSynthesis" in window) || !entry) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(entry.word);
+    utterance.lang = "en-US";
+    window.speechSynthesis.speak(utterance);
+  }
 
   return (
     <div className="container">
@@ -54,8 +100,31 @@ function App() {
         <div className="result">
           <h2>{entry.word}</h2>
           {entry.phonetic && <p className="muted">{entry.phonetic}</p>}
-          {meaning && <p className="muted"><em>{meaning.partOfSpeech}</em></p>}
+          <button onClick={playPronunciation}>Play pronunciation</button>
+          {meaning && (
+            <p className="muted">
+              <em>{meaning.partOfSpeech}</em>
+            </p>
+          )}
           {definition && <p>{definition}</p>}
+        </div>
+      )}
+
+      {history.length > 0 && (
+        <div className="history">
+          <div className="history-header">
+            <h3>Recent searches</h3>
+            <button onClick={clearHistory}>Clear</button>
+          </div>
+          <ul>
+            {history.map((word) => (
+              <li key={word}>
+                <button className="history-item" onClick={() => searchFromHistory(word)}>
+                  {word}
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>

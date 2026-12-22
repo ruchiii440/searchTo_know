@@ -39,3 +39,26 @@ button {
 {
   color:#666;
 }
+
+.history {
+  margin-top: 32px;
+  text-align: left;
+}
+
+.history-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.history ul {
+  list-style: none;
+  padding: 0;
+}
+
+.history-item {
+  border: none;
+  background: none;
+  padding: 4px 0;
+  text-decoration: underline;
+}
