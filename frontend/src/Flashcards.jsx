@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { updateDeckCard } from "./api";
 
 // Days to wait before reviewing again, by box level (0 = just forgotten)
 const INTERVALS = [0, 1, 3, 7, 14];
@@ -18,6 +19,7 @@ function daysFromToday(days) {
 
 export default function Flashcards({ deck, onUpdate }) {
   const [flipped, setFlipped] = useState(false);
+  const [error, setError] = useState("");
 
   if (deck.length === 0) return null;
 
@@ -40,27 +42,30 @@ export default function Flashcards({ deck, onUpdate }) {
 
   const current = due[0];
 
-  function answer(remembered) {
-    onUpdate(
-      deck.map((c) => {
-        if (c.word !== current.word) return c;
+  async function answer(remembered) {
+    setError("");
 
-        if (!remembered) {
-          // Forgotten: reset to the start and review today
-          return { ...c, box: 0, nextReview: today };
-        }
+    const nextBox = remembered
+      ? Math.min((current.box ?? 0) + 1, INTERVALS.length - 1)
+      : 0;
+    const nextReview = remembered ? daysFromToday(INTERVALS[nextBox]) : today;
 
-        // Remembered: move up one box and wait longer
-        const box = Math.min((c.box ?? 0) + 1, INTERVALS.length - 1);
-        return { ...c, box, nextReview: daysFromToday(INTERVALS[box]) };
-      })
-    );
-    setFlipped(false);
+    try {
+      const updated = await updateDeckCard(current.word, {
+        box: nextBox,
+        nextReview,
+      });
+      onUpdate(deck.map((c) => (c.word === updated.word ? updated : c)));
+      setFlipped(false);
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   return (
     <div className="flashcards">
       <h3>Flashcards</h3>
+      {error && <p className="error">{error}</p>}
       <p className="muted">{due.length} due today</p>
 
       <div className="card" onClick={() => setFlipped((f) => !f)}>

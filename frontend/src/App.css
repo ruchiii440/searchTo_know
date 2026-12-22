@@ -96,3 +96,26 @@ button {
 .small {
   font-size: 13px;
 }
+
+.quiz {
+  margin-top: 32px;
+  text-align: center;
+}
+
+.quiz-options {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.quiz-options button.correct {
+  background: #d4edda;
+}
+
+.quiz-options button.wrong {
+  background: #f8d7da;
+}
+
+.quiz-next {
+  margin-top: 8px;
+}

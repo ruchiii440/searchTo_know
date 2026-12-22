@@ -1,6 +1,15 @@
 import { useState, useEffect } from "react";
 import "./App.css";
-import { fetchWord } from "./api";
+import {
+  fetchWord,
+  addHistory,
+  getHistory,
+  clearHistory,
+  addActiveDay,
+  getActiveDays,
+  getDeck,
+  addDeckCard,
+} from "./api";
 import Flashcards from "./Flashcards";
 
 // Turn a Date into a "YYYY-MM-DD" string in the user's local time
@@ -34,33 +43,29 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const [history, setHistory] = useState(() => {
-    const saved = localStorage.getItem("searchHistory");
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  const [activeDays, setActiveDays] = useState(() => {
-    const saved = localStorage.getItem("activeDays");
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  // Saved words for flashcards: { word, meaning, known }
-  const [deck, setDeck] = useState(() => {
-    const saved = localStorage.getItem("deck");
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [history, setHistory] = useState([]);
+  const [activeDays, setActiveDays] = useState([]);
+  // Saved words for flashcards: { word, meaning, box, nextReview, savedOn }
+  const [deck, setDeck] = useState([]);
 
   useEffect(() => {
-    localStorage.setItem("searchHistory", JSON.stringify(history));
-  }, [history]);
+    async function loadData() {
+      try {
+        const [savedHistory, savedDays, savedDeck] = await Promise.all([
+          getHistory(),
+          getActiveDays(),
+          getDeck(),
+        ]);
+        setHistory(savedHistory);
+        setActiveDays(savedDays);
+        setDeck(savedDeck);
+      } catch {
+        setError("Could not load saved data from the server.");
+      }
+    }
 
-  useEffect(() => {
-    localStorage.setItem("activeDays", JSON.stringify(activeDays));
-  }, [activeDays]);
-
-  useEffect(() => {
-    localStorage.setItem("deck", JSON.stringify(deck));
-  }, [deck]);
+    loadData();
+  }, []);
 
   const streak = calculateStreak(activeDays);
 
@@ -69,16 +74,19 @@ function App() {
     setError("");
     setEntry(null);
 
-    setHistory((prev) =>
-      [word, ...prev.filter((w) => w.toLowerCase() !== word.toLowerCase())].slice(0, 10)
-    );
-
-    const today = dayKey();
-    setActiveDays((prev) => (prev.includes(today) ? prev : [...prev, today]));
-
     try {
       const data = await fetchWord(word);
       setEntry(data);
+
+      const today = dayKey();
+      await addHistory(word);
+      const updatedHistory = await getHistory();
+      setHistory(updatedHistory);
+
+      const savedDay = await addActiveDay(today);
+      setActiveDays((prev) =>
+        prev.includes(savedDay.day) ? prev : [...prev, savedDay.day]
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -98,18 +106,42 @@ function App() {
     runSearch(word);
   }
 
-  function clearHistory() {
-    setHistory([]);
+  async function handleClearHistory() {
+    setError("");
+    try {
+      await clearHistory();
+      setHistory([]);
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   const meaning = entry?.meanings?.[0];
   const definition = meaning?.definitions?.[0]?.definition;
   const audioUrl = entry?.phonetics?.find((p) => p.audio)?.audio;
-  const isSaved = entry ? deck.some((c) => c.word === entry.word) : false;
+  const isSaved = entry
+    ? deck.some((c) => c.word.toLowerCase() === entry.word.toLowerCase())
+    : false;
 
-  function saveToDeck() {
+  async function saveToDeck() {
     if (!entry || !definition || isSaved) return;
-    setDeck((prev) => [...prev, { word: entry.word, meaning: definition, known: false }]);
+    const today = dayKey();
+    setError("");
+
+    try {
+      const savedCard = await addDeckCard({
+        word: entry.word,
+        meaning: definition,
+        box: 0,
+        nextReview: today,
+        savedOn: today,
+      });
+      setDeck((prev) =>
+        prev.some((c) => c.word === savedCard.word) ? prev : [...prev, savedCard]
+      );
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   function playPronunciation() {
@@ -129,14 +161,6 @@ function App() {
     utterance.lang = "en-US";
     window.speechSynthesis.speak(utterance);
   }
-
-  function saveToDeck() {
-  if (!entry || !definition || isSaved) return;
-  setDeck((prev) => [
-    ...prev,
-    { word: entry.word, meaning: definition, box: 0, nextReview: dayKey() },
-  ]);
-}
   return (
     <div className="container">
       <h1>Word Explorer</h1>
@@ -185,7 +209,7 @@ function App() {
         <div className="history">
           <div className="history-header">
             <h3>Recent searches</h3>
-            <button onClick={clearHistory}>Clear</button>
+            <button onClick={handleClearHistory}>Clear</button>
           </div>
           <ul>
             {history.map((word) => (
