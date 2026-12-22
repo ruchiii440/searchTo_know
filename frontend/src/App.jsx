@@ -130,6 +130,13 @@ function App() {
     window.speechSynthesis.speak(utterance);
   }
 
+  function saveToDeck() {
+  if (!entry || !definition || isSaved) return;
+  setDeck((prev) => [
+    ...prev,
+    { word: entry.word, meaning: definition, box: 0, nextReview: dayKey() },
+  ]);
+}
   return (
     <div className="container">
       <h1>Word Explorer</h1>
