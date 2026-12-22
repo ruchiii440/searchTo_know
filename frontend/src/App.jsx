@@ -2,6 +2,29 @@ import { useState, useEffect } from "react";
 import "./App.css";
 import { fetchWord } from "./api";
 
+function dayKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function calculateStreak(days) {
+  const set = new Set(days);
+  let streak = 0;
+  const cursor = new Date();
+
+  if (!set.has(dayKey(cursor))) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  while (set.has(dayKey(cursor))) {
+    streak++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
 function App() {
   const [input, setInput] = useState("");
   const [entry, setEntry] = useState(null);
@@ -13,11 +36,21 @@ function App() {
     const saved = localStorage.getItem("searchHistory");
     return saved ? JSON.parse(saved) : [];
   });
+   // Days on which the user searched, one entry per day
+  const [activeDays, setActiveDays] = useState(() => {
+    const saved = localStorage.getItem("activeDays");
+    return saved ? JSON.parse(saved) : [];
+  });
 
   // Save history whenever it changes
   useEffect(() => {
     localStorage.setItem("searchHistory", JSON.stringify(history));
   }, [history]);
+   useEffect(() => {
+    localStorage.setItem("activeDays", JSON.stringify(activeDays));
+  }, [activeDays]);
+
+  const streak = calculateStreak(activeDays);
 
   async function runSearch(word) {
     setLoading(true);
@@ -28,6 +61,9 @@ function App() {
     setHistory((prev) =>
       [word, ...prev.filter((w) => w.toLowerCase() !== word.toLowerCase())].slice(0, 10)
     );
+      // Record today as an active day, once only
+    const today = dayKey();
+    setActiveDays((prev) => (prev.includes(today) ? prev : [...prev, today]));
 
     try {
       const data = await fetchWord(word);
@@ -81,6 +117,10 @@ function App() {
     <div className="container">
       <h1>Word Explorer</h1>
       <p>Search a word, learn it, and remember it.</p>
+
+      <p className="streak">
+        Streak: <strong>{streak}</strong> {streak === 1 ? "day" : "days"}
+      </p>
 
       <form onSubmit={handleSubmit}>
         <input
