@@ -92,6 +92,58 @@ def generate_word_help(
     }
 
 
+def explain_phrase(phrase: str) -> dict:
+    """Explain a multi-word phrase plus each important word inside it."""
+    prompt = (
+        f'Explain the English phrase or expression "{phrase}" clearly for a learner.\n\n'
+        "Return ONLY valid JSON with these exact keys:\n"
+        '- "overall_meaning": clear 1 to 2 sentence meaning of the entire phrase.\n'
+        '- "plain_meaning": one simple sentence under 20 words summarizing the phrase.\n'
+        '- "examples": array of 2 natural example sentences using the exact phrase.\n'
+        '- "memory_trick": one short tip to remember the phrase (under 30 words).\n'
+        '- "word_breakdown": array covering each important word in the phrase (2 to 4 items), '
+        'each object having "word", "part_of_speech", "meaning" (clear definition), and "example" (one short sentence).'
+    )
+
+    parsed = _call_groq_json(prompt, max_tokens=700, temperature=0.3)
+
+    overall_meaning = str(parsed.get("overall_meaning", "")).strip()
+    plain_meaning = str(parsed.get("plain_meaning", "")).strip()
+    memory_trick = str(parsed.get("memory_trick", "")).strip()
+    raw_examples = parsed.get("examples") or []
+    examples = [str(e).strip() for e in raw_examples if str(e).strip()][:2]
+
+    breakdown = []
+    for item in parsed.get("word_breakdown") or []:
+        if not isinstance(item, dict):
+            continue
+        w = str(item.get("word", "")).strip()
+        pos = str(item.get("part_of_speech", "")).strip() or None
+        meaning = str(item.get("meaning", "")).strip()
+        ex = str(item.get("example", "")).strip() or None
+        if w and meaning:
+            breakdown.append(
+                {
+                    "word": w,
+                    "part_of_speech": pos,
+                    "meaning": meaning,
+                    "example": ex,
+                }
+            )
+
+    if not overall_meaning:
+        raise RuntimeError("AI response did not include phrase meaning.")
+
+    print(f"[AI] Explained phrase '{phrase}' ({len(breakdown)} words broken down)")
+    return {
+        "overall_meaning": overall_meaning,
+        "plain_meaning": plain_meaning or overall_meaning,
+        "examples": examples,
+        "memory_trick": memory_trick or None,
+        "word_breakdown": breakdown,
+    }
+
+
 def generate_random_topic(excluded: set[str], level: str = "advanced") -> dict:
     """Ask Groq for one fresh uncommon word or phrase at the requested level."""
     avoid_sample = ", ".join(sorted(excluded)[:40]) or "none"

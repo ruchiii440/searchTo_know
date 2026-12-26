@@ -17,6 +17,7 @@ from db import Base, engine, get_db
 from services.ai import (
     analyze_speech,
     check_user_sentence,
+    explain_phrase,
     generate_random_topic,
     generate_recommendations,
     generate_smart_quiz,
@@ -28,20 +29,26 @@ from services.random_topics import pick_unseen_topics
 
 
 def ensure_speech_columns():
-    """Add new SpeechSession columns if an older word_app.db already exists."""
+    """Add new columns to existing tables if an older word_app.db already exists."""
     from sqlalchemy import text
 
-    new_cols = {
-        "summary": "TEXT NOT NULL DEFAULT ''",
-        "filler_words_json": "TEXT NOT NULL DEFAULT '[]'",
-        "vocabulary_gaps_json": "TEXT NOT NULL DEFAULT '[]'",
+    migrations = {
+        "speech_sessions": {
+            "summary": "TEXT NOT NULL DEFAULT ''",
+            "filler_words_json": "TEXT NOT NULL DEFAULT '[]'",
+            "vocabulary_gaps_json": "TEXT NOT NULL DEFAULT '[]'",
+        },
+        "words": {
+            "word_breakdown_json": "TEXT",
+        },
     }
     with engine.connect() as conn:
-        rows = conn.execute(text("PRAGMA table_info(speech_sessions)")).fetchall()
-        existing = {row[1] for row in rows}
-        for col, ddl in new_cols.items():
-            if col not in existing:
-                conn.execute(text(f"ALTER TABLE speech_sessions ADD COLUMN {col} {ddl}"))
+        for table, cols in migrations.items():
+            rows = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+            existing = {row[1] for row in rows}
+            for col, ddl in cols.items():
+                if col not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
         conn.commit()
 
 
@@ -132,6 +139,15 @@ def word_to_response(word_row: models.Word) -> dict:
             }
         ]
 
+    word_breakdown = []
+    if word_row.word_breakdown_json:
+        try:
+            word_breakdown = json.loads(word_row.word_breakdown_json)
+        except json.JSONDecodeError:
+            word_breakdown = []
+
+    is_phrase = len(word_row.word.split()) > 1 or bool(word_breakdown)
+
     return {
         "word": word_row.word,
         "phonetic": word_row.phonetic,
@@ -140,11 +156,109 @@ def word_to_response(word_row: models.Word) -> dict:
         "plain_meaning": word_row.plain_meaning,
         "example": word_row.example,
         "memory_trick": word_row.memory_trick,
+        "is_phrase": is_phrase,
+        "word_breakdown": word_breakdown,
     }
 
 
+async def _fetch_phrase_word(lookup_key: str, db: Session) -> models.Word:
+    """Explain a multi-word phrase using AI, falling back to individual dictionary lookups."""
+    overall_meaning = None
+    plain_meaning = None
+    examples = []
+    memory_trick = None
+    breakdown = []
+
+    try:
+        phrase_data = explain_phrase(lookup_key)
+        overall_meaning = phrase_data["overall_meaning"]
+        plain_meaning = phrase_data["plain_meaning"]
+        examples = phrase_data["examples"]
+        memory_trick = phrase_data["memory_trick"]
+        breakdown = phrase_data["word_breakdown"]
+    except RuntimeError as exc:
+        print(f"[AI] Phrase explain fallback for '{lookup_key}': {exc}")
+
+    # Fallback: look up each distinct word from the dictionary API
+    if not breakdown:
+        tokens = []
+        seen = set()
+        for raw in lookup_key.split():
+            cleaned = raw.strip(".,!?;:\"'()").lower()
+            if cleaned and cleaned not in seen and len(cleaned) > 1:
+                seen.add(cleaned)
+                tokens.append(cleaned)
+
+        for token in tokens[:5]:
+            try:
+                part_entry = await fetch_word(token)
+            except httpx.HTTPError:
+                part_entry = None
+            if not part_entry:
+                continue
+            part_meanings = trim_meanings(part_entry.get("meanings") or [])
+            if not part_meanings:
+                continue
+            first_m = part_meanings[0]
+            first_d = (first_m.get("definitions") or [{}])[0]
+            breakdown.append(
+                {
+                    "word": token,
+                    "part_of_speech": first_m.get("partOfSpeech"),
+                    "meaning": first_d.get("definition", ""),
+                    "example": first_d.get("example"),
+                }
+            )
+
+    if not overall_meaning and not breakdown:
+        raise HTTPException(
+            status_code=404,
+            detail=f'No definition found for "{lookup_key}"',
+        )
+
+    if not overall_meaning:
+        overall_meaning = " ; ".join(
+            f'{item["word"]}: {item["meaning"]}' for item in breakdown[:3]
+        )
+
+    defs = []
+    if examples:
+        for ex in examples:
+            defs.append({"definition": overall_meaning, "example": ex, "synonyms": []})
+    else:
+        defs.append({"definition": overall_meaning, "example": None, "synonyms": []})
+
+    phrase_meanings = [
+        {
+            "partOfSpeech": "phrase",
+            "definitions": defs[:2],
+            "synonyms": [],
+        }
+    ]
+
+    word_row = models.Word(
+        word=lookup_key,
+        phonetic=None,
+        meaning=overall_meaning,
+        part_of_speech="phrase",
+        audio_url=None,
+        meanings_json=json.dumps(phrase_meanings),
+        plain_meaning=plain_meaning,
+        example=examples[0] if examples else None,
+        memory_trick=memory_trick,
+        word_breakdown_json=json.dumps(breakdown),
+    )
+    db.add(word_row)
+    db.commit()
+    db.refresh(word_row)
+    return word_row
+
+
 async def fetch_and_cache_word(lookup_key: str, db: Session, with_ai: bool = True) -> models.Word:
-    """Fetch a word from the dictionary API, optionally add AI help, and save it."""
+    """Fetch a word or multi-word phrase, optionally add AI help, and save it."""
+    if len(lookup_key.split()) > 1:
+        return await _fetch_phrase_word(lookup_key, db)
+
     try:
         entry = await fetch_word(lookup_key)
     except httpx.HTTPError:
@@ -154,10 +268,7 @@ async def fetch_and_cache_word(lookup_key: str, db: Session, with_ai: bool = Tru
         )
 
     if entry is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f'No definition found for "{lookup_key}"',
-        )
+        return await _fetch_phrase_word(lookup_key, db)
 
     phonetics = entry.get("phonetics") or []
     phonetic = entry.get("phonetic") or next(
@@ -194,6 +305,7 @@ async def fetch_and_cache_word(lookup_key: str, db: Session, with_ai: bool = Tru
         plain_meaning=plain_meaning,
         example=ai_example,
         memory_trick=memory_trick,
+        word_breakdown_json="[]",
     )
     db.add(word_row)
     db.commit()
@@ -475,6 +587,150 @@ def get_profile(db: Session = Depends(get_db)):
         "current_streak": current_streak,
         "total_active_days": total_active_days,
         "most_active_weekday": most_active_weekday,
+    }
+
+
+@app.get("/api/progress", response_model=schemas.ProgressResponse)
+def get_my_progress(db: Session = Depends(get_db)):
+    today = date.today()
+    today_str = today.isoformat()
+    today_dt = datetime.combine(today, datetime.min.time())
+    cutoff = today - timedelta(days=6)
+    cutoff_str = cutoff.isoformat()
+    cutoff_dt = datetime.combine(cutoff, datetime.min.time())
+
+    # Search history
+    all_searches = (
+        db.query(models.SearchHistory)
+        .order_by(models.SearchHistory.searched_at.desc(), models.SearchHistory.id.desc())
+        .all()
+    )
+    today_searches = [r for r in all_searches if r.searched_at >= today_dt]
+    week_searches = [r for r in all_searches if r.searched_at >= cutoff_dt]
+
+    # Deck cards
+    all_cards = db.query(models.DeckCard).order_by(models.DeckCard.id.desc()).all()
+    today_cards = [c for c in all_cards if c.saved_on == today_str]
+    week_cards = [c for c in all_cards if c.saved_on >= cutoff_str]
+
+    # Speaking & grammar correction sessions
+    all_speeches = (
+        db.query(models.SpeechSession)
+        .order_by(models.SpeechSession.created_at.desc(), models.SpeechSession.id.desc())
+        .all()
+    )
+    today_speeches = [s for s in all_speeches if s.practiced_on == today_str]
+    week_speeches = [s for s in all_speeches if s.practiced_on >= cutoff_str]
+
+    def _count_corrections(sessions: list[models.SpeechSession]) -> int:
+        total = 0
+        for s in sessions:
+            try:
+                total += len(json.loads(s.corrections_json or "[]"))
+            except json.JSONDecodeError:
+                pass
+        return total
+
+    # Active days & streak
+    all_active_days = [row.day for row in db.query(models.ActiveDay).all()]
+    study_days_week = sum(1 for d in all_active_days if d >= cutoff_str)
+    current_streak = calculate_streak(all_active_days)
+    total_active_days = len(all_active_days)
+    most_active_weekday = None
+    if total_active_days >= 3:
+        weekdays = Counter(
+            date.fromisoformat(d).strftime("%A") for d in all_active_days
+        )
+        most_active_weekday = weekdays.most_common(1)[0][0]
+
+    # 7-day breakdown
+    daily_breakdown = []
+    for offset in range(6, -1, -1):
+        d = today - timedelta(days=offset)
+        d_str = d.isoformat()
+        d_searches = sum(
+            1 for r in week_searches if r.searched_at.date().isoformat() == d_str
+        )
+        d_saves = sum(1 for c in week_cards if c.saved_on == d_str)
+        d_speeches = sum(1 for s in week_speeches if s.practiced_on == d_str)
+        daily_breakdown.append(
+            {
+                "day": d_str,
+                "label": d.strftime("%a"),
+                "searches": d_searches,
+                "saves": d_saves,
+                "speeches": d_speeches,
+            }
+        )
+
+    # Combined recent activity timeline (latest 20)
+    feed = []
+    for s in all_speeches[:10]:
+        try:
+            corr_count = len(json.loads(s.corrections_json or "[]"))
+        except json.JSONDecodeError:
+            corr_count = 0
+        corr_label = f"{corr_count} correction" if corr_count == 1 else f"{corr_count} corrections"
+        feed.append(
+            {
+                "sort_key": s.practiced_on,
+                "id": f"speech-{s.id}",
+                "type": "Speech & Grammar",
+                "title": s.topic,
+                "detail": f"Score {s.score}/100 · {corr_label}",
+                "date": s.practiced_on,
+            }
+        )
+    for c in all_cards[:10]:
+        feed.append(
+            {
+                "sort_key": c.saved_on,
+                "id": f"save-{c.id}",
+                "type": "Saved Word",
+                "title": c.word,
+                "detail": f"Box {c.box}" if c.box > 0 else "New flashcard",
+                "date": c.saved_on,
+            }
+        )
+    for r in all_searches[:12]:
+        d_str = r.searched_at.date().isoformat()
+        feed.append(
+            {
+                "sort_key": d_str,
+                "id": f"search-{r.id}",
+                "type": "Word Search",
+                "title": r.word,
+                "detail": "Looked up meaning",
+                "date": d_str,
+            }
+        )
+
+    feed.sort(key=lambda item: item["sort_key"], reverse=True)
+    recent_activity = [
+        {k: v for k, v in item.items() if k != "sort_key"} for item in feed[:20]
+    ]
+
+    return {
+        "today": today_str,
+        "today_summary": {
+            "words_searched": len({r.word.lower() for r in today_searches}),
+            "words_saved": len(today_cards),
+            "speeches_completed": len(today_speeches),
+            "corrections_practiced": _count_corrections(today_speeches),
+        },
+        "week_summary": {
+            "words_searched": len({r.word.lower() for r in week_searches}),
+            "words_saved": len(week_cards),
+            "cards_reviewed": sum(1 for c in week_cards if c.box > 0),
+            "speeches_completed": len(week_speeches),
+            "corrections_practiced": _count_corrections(week_speeches),
+            "study_days": study_days_week,
+            "current_streak": current_streak,
+            "total_active_days": total_active_days,
+            "most_active_weekday": most_active_weekday,
+        },
+        "daily_breakdown": daily_breakdown,
+        "recent_activity": recent_activity,
     }
 
 

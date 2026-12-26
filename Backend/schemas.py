@@ -21,6 +21,13 @@ class MeaningItem(BaseModel):
     synonyms: list[str] = []
 
 
+class WordBreakdownItem(BaseModel):
+    word: str
+    part_of_speech: Optional[str] = None
+    meaning: str
+    example: Optional[str] = None
+
+
 class WordResponse(BaseModel):
     word: str
     phonetic: Optional[str] = None
@@ -29,6 +36,8 @@ class WordResponse(BaseModel):
     plain_meaning: Optional[str] = None
     example: Optional[str] = None
     memory_trick: Optional[str] = None
+    is_phrase: bool = False
+    word_breakdown: list[WordBreakdownItem] = []
 
 
 class WordHelpResponse(BaseModel):
@@ -190,3 +199,46 @@ class RecommendationItem(BaseModel):
 class RecommendationsResponse(BaseModel):
     focus_note: str
     recommendations: list[RecommendationItem] = []
+
+
+class TodayProgressSummary(BaseModel):
+    words_searched: int
+    words_saved: int
+    speeches_completed: int
+    corrections_practiced: int
+
+
+class WeekProgressSummary(BaseModel):
+    words_searched: int
+    words_saved: int
+    cards_reviewed: int
+    speeches_completed: int
+    corrections_practiced: int
+    study_days: int
+    current_streak: int
+    total_active_days: int
+    most_active_weekday: Optional[str] = None
+
+
+class DailyProgressItem(BaseModel):
+    day: str
+    label: str
+    searches: int
+    saves: int
+    speeches: int
+
+
+class ActivityFeedItem(BaseModel):
+    id: str
+    type: str
+    title: str
+    detail: str
+    date: str
+
+
+class ProgressResponse(BaseModel):
+    today: str
+    today_summary: TodayProgressSummary
+    week_summary: WeekProgressSummary
+    daily_breakdown: list[DailyProgressItem] = []
+    recent_activity: list[ActivityFeedItem] = []

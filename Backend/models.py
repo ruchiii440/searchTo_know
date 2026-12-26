@@ -22,6 +22,7 @@ class Word(Base):
     plain_meaning = Column(Text, nullable=True)
     example = Column(Text, nullable=True)
     memory_trick = Column(Text, nullable=True)
+    word_breakdown_json = Column(Text, nullable=True)
     cached_at = Column(DateTime, default=utc_now, nullable=False)
 
 

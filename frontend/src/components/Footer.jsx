@@ -17,6 +17,7 @@ export default function Footer() {
           <Link to="/spin">Random Topic</Link>
           <Link to="/flashcards">Flashcards</Link>
           <Link to="/quiz">Quiz</Link>
+          <Link to="/progress">My Progress</Link>
           <Link to="/help">Help</Link>
           <Link to="/login">Log in</Link>
         </nav>

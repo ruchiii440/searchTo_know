@@ -268,16 +268,16 @@ export default function SearchPage() {
 
         <section className="glass-card panel-pad fade-rise">
           <p className="eyebrow">Dictionary</p>
-          <h1 className="page-title">Search a word</h1>
+          <h1 className="page-title">Search a word or phrase</h1>
           <form className="search-form" onSubmit={handleSubmit}>
             <label htmlFor="word-search" className="sr-only">
-              Search for a word
+              Search for a word or phrase
             </label>
             <input
               id="word-search"
               className="search-input"
               type="text"
-              placeholder="Type a word..."
+              placeholder="Type a word or phrase (e.g. diplomatic situation)..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
             />
@@ -298,13 +298,17 @@ export default function SearchPage() {
           <section className="glass-card panel-pad fade-rise" key={entry.word}>
             <div className="result-header">
               <h2 className="result-word">{entry.word}</h2>
-              {(entry.phonetic || firstMeaning?.partOfSpeech) && (
+              {(entry.phonetic || firstMeaning?.partOfSpeech || entry.is_phrase) && (
                 <div className="result-meta">
                   {entry.phonetic && <span className="meta-pill">{entry.phonetic}</span>}
-                  {firstMeaning?.partOfSpeech && (
-                    <span className="meta-pill tint-blue">
-                      {firstMeaning.partOfSpeech}
-                    </span>
+                  {entry.is_phrase ? (
+                    <span className="meta-pill tint-blue">phrase</span>
+                  ) : (
+                    firstMeaning?.partOfSpeech && (
+                      <span className="meta-pill tint-blue">
+                        {firstMeaning.partOfSpeech}
+                      </span>
+                    )
                   )}
                 </div>
               )}
@@ -359,9 +363,11 @@ export default function SearchPage() {
                       {defs.map((d, dIndex) => {
                         const exampleText = d.example || entry.example;
                         return (
-                          <li key={d.definition} className="definition-item">
+                          <li key={`${d.definition}-${dIndex}`} className="definition-item">
                             <span className="callout-label">
-                              Dictionary definition {dIndex + 1}
+                              {entry.is_phrase
+                                ? `Phrase meaning & example ${dIndex + 1}`
+                                : `Dictionary definition ${dIndex + 1}`}
                             </span>
                             <p className="result-definition">{d.definition}</p>
                             {entry.plain_meaning && mIndex === 0 && dIndex === 0 && (
@@ -383,6 +389,37 @@ export default function SearchPage() {
                 );
               })}
             </div>
+
+            {entry.word_breakdown?.length > 0 && (
+              <div className="result-subsection">
+                <h3>Meaning of each word</h3>
+                <div className="tone-grid">
+                  {entry.word_breakdown.map((item) => (
+                    <div key={item.word} className="plain-callout tint-blue">
+                      <div className="section-row">
+                        <strong className="rec-word">{item.word}</strong>
+                        {item.part_of_speech && (
+                          <span className="meta-pill">{item.part_of_speech}</span>
+                        )}
+                      </div>
+                      <p>{item.meaning}</p>
+                      {item.example && (
+                        <p className="muted">
+                          <em>{item.example}</em>
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-compact"
+                        onClick={() => searchWord(item.word)}
+                      >
+                        Search &ldquo;{item.word}&rdquo;
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {synonyms.length > 0 && (
               <div className="result-subsection">

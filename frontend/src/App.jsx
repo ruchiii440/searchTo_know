@@ -8,6 +8,7 @@ import SearchPage from "./pages/SearchPage";
 import SpinPage from "./pages/SpinPage";
 import FlashcardsPage from "./pages/FlashcardsPage";
 import QuizPage from "./pages/QuizPage";
+import ProgressPage from "./pages/ProgressPage";
 import HelpPage from "./pages/HelpPage";
 import LoginPage from "./pages/LoginPage";
 
@@ -46,6 +47,7 @@ function App() {
           <Route path="/spin" element={<SpinPage />} />
           <Route path="/flashcards" element={<FlashcardsPage />} />
           <Route path="/quiz" element={<QuizPage />} />
+          <Route path="/progress" element={<ProgressPage />} />
           <Route path="/help" element={<HelpPage />} />
           <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="*" element={<HomePage user={user} />} />

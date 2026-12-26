@@ -136,6 +136,10 @@ export async function getProfile() {
   return request("/api/profile", {}, "Could not load weekly study profile.");
 }
 
+export async function getMyProgress() {
+  return request("/api/progress", {}, "Could not load your progress right now.");
+}
+
 export async function getRandomTopics(exclude = [], options = {}) {
   const params = new URLSearchParams();
   if (exclude.length > 0) {

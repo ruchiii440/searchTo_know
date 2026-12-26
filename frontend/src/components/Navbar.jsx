@@ -53,6 +53,12 @@ export default function Navbar({ user, onLogout }) {
               Get a Random Topic
             </NavLink>
             <NavLink
+              to="/progress"
+              className={({ isActive }) => `nav-link${isActive ? " is-active" : ""}`}
+            >
+              My Progress
+            </NavLink>
+            <NavLink
               to="/help"
               className={({ isActive }) => `nav-link${isActive ? " is-active" : ""}`}
             >
@@ -138,6 +144,13 @@ export default function Navbar({ user, onLogout }) {
             className={({ isActive }) => `mobile-link${isActive ? " is-active" : ""}`}
           >
             Get a Random Topic
+          </NavLink>
+          <NavLink
+            to="/progress"
+            onClick={closeMenu}
+            className={({ isActive }) => `mobile-link${isActive ? " is-active" : ""}`}
+          >
+            My Progress
           </NavLink>
           <NavLink
             to="/help"
