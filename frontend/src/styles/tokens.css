@@ -1,0 +1,113 @@
+:root {
+  /* Lavender palette (light mode) */
+  --bg-base: #EDE6FA;
+  --bg-light: #F7F3FD;
+  --bg-deep: #C9B6F2;
+
+  /* Primary & ink colors */
+  --color-primary: #7C5CD6;
+  --color-primary-hover: #6845C7;
+  --color-on-primary: #FFFFFF;
+  --color-heading: #2A1F4A;
+  --color-body: #4A4262;
+  --color-muted: #5C5375;
+
+  /* Subtle section aura tints */
+  --tint-violet: #DDD0FA;
+  --tint-pearl-blue: #DDE7FA;
+  --tint-mint: #DDF5EC;
+  --tint-blush: #F9E3F0;
+
+  /* Frosted glass card surfaces */
+  --glass-bg-fallback: rgba(255, 255, 255, 0.88);
+  --glass-bg: rgba(255, 255, 255, 0.55);
+  --glass-border: rgba(255, 255, 255, 0.85);
+  --glass-border-subtle: rgba(124, 92, 214, 0.16);
+  --glass-shadow: 0 12px 36px rgba(74, 52, 138, 0.10);
+  --glass-shadow-hover: 0 18px 44px rgba(74, 52, 138, 0.16);
+  --card-tint-violet: rgba(235, 226, 253, 0.72);
+  --card-tint-blue: rgba(221, 231, 250, 0.72);
+  --card-tint-mint: rgba(221, 245, 236, 0.72);
+  --card-tint-blush: rgba(249, 227, 240, 0.72);
+
+  /* Inputs, rules, status */
+  --input-bg: rgba(255, 255, 255, 0.75);
+  --rule-color: rgba(74, 66, 98, 0.18);
+  --color-focus: #6845C7;
+  --color-correct: #1E7A55;
+  --color-correct-bg: rgba(221, 245, 236, 0.85);
+  --color-error: #A62C42;
+  --color-error-bg: rgba(249, 227, 240, 0.85);
+
+  /* Typography */
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --space-9: 88px;
+
+  /* Radii */
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+
+  /* Layout */
+  --container-wide: 1080px;
+  --container-narrow: 720px;
+
+  /* Motion (under 400ms) */
+  --duration-fast: 180ms;
+  --duration-base: 300ms;
+  --duration-flip: 390ms;
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-base: #1A1530;
+    --bg-light: #241D42;
+    --bg-deep: #120E24;
+
+    --color-primary: #9E84EC;
+    --color-primary-hover: #B29BF2;
+    --color-on-primary: #1A1530;
+    --color-heading: #F5F2FC;
+    --color-body: #D8D1EA;
+    --color-muted: #B8AFD4;
+
+    --tint-violet: rgba(138, 108, 224, 0.28);
+    --tint-pearl-blue: rgba(114, 148, 228, 0.24);
+    --tint-mint: rgba(94, 198, 160, 0.22);
+    --tint-blush: rgba(214, 128, 184, 0.22);
+
+    --glass-bg-fallback: rgba(38, 30, 68, 0.92);
+    --glass-bg: rgba(42, 34, 74, 0.56);
+    --glass-border: rgba(255, 255, 255, 0.14);
+    --glass-border-subtle: rgba(158, 132, 236, 0.26);
+    --glass-shadow: 0 12px 36px rgba(6, 4, 16, 0.42);
+    --glass-shadow-hover: 0 18px 44px rgba(6, 4, 16, 0.55);
+    --card-tint-violet: rgba(68, 52, 118, 0.62);
+    --card-tint-blue: rgba(46, 62, 112, 0.62);
+    --card-tint-mint: rgba(38, 78, 70, 0.62);
+    --card-tint-blush: rgba(88, 48, 78, 0.62);
+
+    --input-bg: rgba(26, 21, 48, 0.65);
+    --rule-color: rgba(216, 209, 234, 0.18);
+    --color-focus: #B29BF2;
+    --color-correct: #7CE2B8;
+    --color-correct-bg: rgba(44, 102, 82, 0.55);
+    --color-error: #F79EB0;
+    --color-error-bg: rgba(118, 44, 62, 0.55);
+  }
+}

@@ -28,6 +28,14 @@ export async function fetchWord(word) {
   );
 }
 
+export async function getWordHelp(word) {
+  return request(
+    `/api/word/${encodeURIComponent(word)}/help`,
+    { method: "POST" },
+    "Could not generate AI explanation for this word."
+  );
+}
+
 export async function addHistory(word) {
   return request(
     "/api/history",
@@ -108,6 +116,141 @@ export async function updateDeckCard(word, updates) {
   return formatCard(updated);
 }
 
+export async function deleteDeckCard(word) {
+  return request(
+    `/api/deck/${encodeURIComponent(word)}`,
+    { method: "DELETE" },
+    `Could not remove "${word}" from deck.`
+  );
+}
+
+export async function clearDeck() {
+  return request(
+    "/api/deck",
+    { method: "DELETE" },
+    "Could not clear flashcard deck."
+  );
+}
+
 export async function getProfile() {
   return request("/api/profile", {}, "Could not load weekly study profile.");
+}
+
+export async function getRandomTopics(exclude = [], options = {}) {
+  const params = new URLSearchParams();
+  if (exclude.length > 0) {
+    params.set("exclude", exclude.join(","));
+  }
+  if (options.level) {
+    params.set("level", options.level);
+  }
+  if (options.aiFirst) {
+    params.set("ai_first", "true");
+  }
+  const query = params.toString() ? `?${params.toString()}` : "";
+  return request(
+    `/api/random-topics${query}`,
+    {},
+    "Could not load random topics right now."
+  );
+}
+
+export async function getAiRandomTopic(exclude = [], level = "advanced") {
+  const params = new URLSearchParams();
+  if (exclude.length > 0) {
+    params.set("exclude", exclude.join(","));
+  }
+  if (level) {
+    params.set("level", level);
+  }
+  const query = params.toString() ? `?${params.toString()}` : "";
+  return request(
+    `/api/random-topic/ai${query}`,
+    { method: "POST" },
+    "Could not generate an AI topic right now."
+  );
+}
+
+export async function analyzeSpeech({ topic, transcript, durationSeconds }) {
+  return request(
+    "/api/speech/analyze",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        topic,
+        transcript,
+        duration_seconds: durationSeconds,
+      }),
+    },
+    "Could not analyze your speech right now."
+  );
+}
+
+export async function getSpeechHistory(limit = 10) {
+  return request(
+    `/api/speech/history?limit=${encodeURIComponent(limit)}`,
+    {},
+    "Could not load speaking history."
+  );
+}
+
+export async function checkSentence(word, sentence) {
+  return request(
+    `/api/word/${encodeURIComponent(word)}/check-sentence`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sentence }),
+    },
+    "Could not check your sentence right now."
+  );
+}
+
+export async function getWordTones(word) {
+  return request(
+    `/api/word/${encodeURIComponent(word)}/tones`,
+    { method: "POST" },
+    "Could not load tone variations right now."
+  );
+}
+
+export async function generateSmartQuiz() {
+  return request(
+    "/api/quiz/generate",
+    { method: "POST" },
+    "Could not generate a quiz right now."
+  );
+}
+
+export async function getRecommendations() {
+  return request(
+    "/api/recommendations",
+    {},
+    "Could not load recommendations right now."
+  );
+}
+
+export async function registerUser({ name, email, password }) {
+  return request(
+    "/api/auth/register",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, email, password }),
+    },
+    "Could not create your account."
+  );
+}
+
+export async function loginUser({ email, password }) {
+  return request(
+    "/api/auth/login",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    },
+    "Invalid email or password."
+  );
 }
