@@ -177,7 +177,46 @@ export async function getAiRandomTopic(exclude = [], level = "advanced") {
   );
 }
 
-export async function analyzeSpeech({ topic, transcript, durationSeconds }) {
+export async function getRandomTopicHistory(limit = 100) {
+  return request(
+    `/api/random-topics/history?limit=${encodeURIComponent(limit)}`,
+    {},
+    "Could not load topic history."
+  );
+}
+
+export async function saveRandomTopicHistory(item) {
+  return request(
+    "/api/random-topics/history",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        topic: item.topic,
+        search_word: item.search_word || item.topic,
+        kind: item.kind || "Word",
+        prompt: item.prompt || "",
+        level: item.level || "advanced",
+      }),
+    },
+    "Could not save topic to history."
+  );
+}
+
+export async function deleteRandomTopicHistory(topicId) {
+  return request(
+    `/api/random-topics/history/${encodeURIComponent(topicId)}`,
+    { method: "DELETE" },
+    "Could not remove topic from history."
+  );
+}
+
+export async function analyzeSpeech({
+  topic,
+  transcript,
+  durationSeconds,
+  unclearWords = [],
+}) {
   return request(
     "/api/speech/analyze",
     {
@@ -187,6 +226,7 @@ export async function analyzeSpeech({ topic, transcript, durationSeconds }) {
         topic,
         transcript,
         duration_seconds: durationSeconds,
+        unclear_words: unclearWords,
       }),
     },
     "Could not analyze your speech right now."

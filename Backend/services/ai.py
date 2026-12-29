@@ -93,23 +93,30 @@ def generate_word_help(
 
 
 def explain_phrase(phrase: str) -> dict:
-    """Explain a multi-word phrase plus each important word inside it."""
+    """Explain any word, idiom, Latin expression, or foreign loanword used worldwide."""
     prompt = (
-        f'Explain the English phrase or expression "{phrase}" clearly for a learner.\n\n'
+        f'Explain the word, idiom, Latin phrase, or global expression "{phrase}" clearly for a learner.\n'
+        "It may come from English, Latin, French, German, Greek, Spanish, Italian, Japanese, Sanskrit, legal/scientific usage, history, or literature.\n\n"
         "Return ONLY valid JSON with these exact keys:\n"
-        '- "overall_meaning": clear 1 to 2 sentence meaning of the entire phrase.\n'
-        '- "plain_meaning": one simple sentence under 20 words summarizing the phrase.\n'
-        '- "examples": array of 2 natural example sentences using the exact phrase.\n'
-        '- "memory_trick": one short tip to remember the phrase (under 30 words).\n'
-        '- "word_breakdown": array covering each important word in the phrase (2 to 4 items), '
-        'each object having "word", "part_of_speech", "meaning" (clear definition), and "example" (one short sentence).'
+        '- "origin_language": short origin label such as "Latin", "French", "German", "Greek", or "English".\n'
+        '- "literal_meaning": literal word-for-word translation if non-English/idiomatic, or empty string "".\n'
+        '- "pronunciation_hint": simple phonetic spelling like "KAR-pay DEE-em" or "KWID proh KWOH".\n'
+        '- "overall_meaning": clear 1 to 2 sentence meaning of the entire word or phrase.\n'
+        '- "plain_meaning": one simple sentence under 20 words summarizing it.\n'
+        '- "examples": array of 2 natural example sentences using the exact word or phrase.\n'
+        '- "memory_trick": one short tip to remember it (under 30 words).\n'
+        '- "word_breakdown": array covering each important word or root (1 to 4 items), '
+        'each object having "word", "part_of_speech", "meaning" (clear definition or Latin/origin root meaning), and "example" (one short sentence).'
     )
 
-    parsed = _call_groq_json(prompt, max_tokens=700, temperature=0.3)
+    parsed = _call_groq_json(prompt, max_tokens=760, temperature=0.3)
 
     overall_meaning = str(parsed.get("overall_meaning", "")).strip()
     plain_meaning = str(parsed.get("plain_meaning", "")).strip()
     memory_trick = str(parsed.get("memory_trick", "")).strip()
+    origin_language = str(parsed.get("origin_language", "")).strip() or None
+    literal_meaning = str(parsed.get("literal_meaning", "")).strip() or None
+    pronunciation_hint = str(parsed.get("pronunciation_hint", "")).strip() or None
     raw_examples = parsed.get("examples") or []
     examples = [str(e).strip() for e in raw_examples if str(e).strip()][:2]
 
@@ -134,55 +141,90 @@ def explain_phrase(phrase: str) -> dict:
     if not overall_meaning:
         raise RuntimeError("AI response did not include phrase meaning.")
 
-    print(f"[AI] Explained phrase '{phrase}' ({len(breakdown)} words broken down)")
+    print(f"[AI] Explained '{phrase}' (origin={origin_language}, {len(breakdown)} parts)")
     return {
         "overall_meaning": overall_meaning,
         "plain_meaning": plain_meaning or overall_meaning,
         "examples": examples,
         "memory_trick": memory_trick or None,
         "word_breakdown": breakdown,
+        "origin_language": origin_language,
+        "literal_meaning": literal_meaning,
+        "pronunciation_hint": pronunciation_hint,
     }
+
+
+TOPIC_THEMES = [
+    "philosophy and ethics",
+    "human psychology and emotion",
+    "diplomacy, law, and debate",
+    "literature, storytelling, and rhetoric",
+    "history and civilization",
+    "science, nature, and observation",
+    "art, music, and aesthetics",
+    "everyday wisdom and refined idioms",
+    "leadership, strategy, and decision-making",
+    "culture, travel, and world loanwords (Latin/French/German)",
+]
 
 
 def generate_random_topic(excluded: set[str], level: str = "advanced") -> dict:
-    """Ask Groq for one fresh uncommon word or phrase at the requested level."""
-    avoid_sample = ", ".join(sorted(excluded)[:40]) or "none"
+    """Ask Groq for one fresh uncommon word or phrase, retrying up to 3 times if repeated."""
+    import random
+
     level_guide = {
         "intermediate": "useful intermediate-level (B2) vocabulary or a practical idiom",
         "ielts": "strong academic/IELTS Band 7-8 vocabulary or a crisp formal phrase",
-        "advanced": "distinctive, higher-standard literary or precise vocabulary (C1-C2) or a refined idiom",
+        "advanced": "distinctive, higher-standard literary or precise vocabulary (C1-C2), refined idiom, or classic Latin/world expression",
     }.get(level.lower(), "distinctive, higher-standard vocabulary or a refined idiom")
 
-    prompt = (
-        f"Suggest ONE {level_guide} that most learners do not use every day.\n"
-        "STRICTLY avoid common everyday words like courage, drive, happy, spark, honest, calm, focus, thrive, or journey.\n"
-        f"Also do NOT pick any of these words: {avoid_sample}\n\n"
-        "Return ONLY valid JSON with no preamble or code fences, using exactly these four string keys:\n"
-        '- "topic": the word or refined phrase (1 to 4 words).\n'
-        '- "search_word": one single dictionary word from or closely matching the topic.\n'
-        '- "kind": either "Word" or "Phrase".\n'
-        '- "prompt": one thought-provoking speaking question under 18 words using the topic.'
-    )
+    normalized_excluded = {w.strip().lower() for w in excluded if w and w.strip()}
+    last_error = "AI topic response was missing required fields."
 
-    parsed = _call_groq_json(prompt, max_tokens=160, temperature=0.8)
-    topic = str(parsed.get("topic", "")).strip()
-    search_word_raw = str(parsed.get("search_word", "")).strip().split()
-    search_word = search_word_raw[0].lower() if search_word_raw else topic.split()[0].lower()
-    kind = "Phrase" if str(parsed.get("kind", "")).strip().lower() == "phrase" else "Word"
-    speaking_prompt = str(parsed.get("prompt", "")).strip()
+    for attempt in range(3):
+        theme = random.choice(TOPIC_THEMES)
+        avoid_list = sorted(normalized_excluded)
+        # Prioritize most-varied sample up to 80 items so AI does not repeat older picks
+        if len(avoid_list) > 80:
+            avoid_list = random.sample(avoid_list, 80)
+        avoid_sample = ", ".join(avoid_list) or "none"
 
-    if not topic or not search_word or not speaking_prompt:
-        raise RuntimeError("AI topic response was missing required fields.")
-    if topic.lower() in excluded or search_word in excluded:
-        raise RuntimeError("AI suggested an already visited word.")
+        prompt = (
+            f"Suggest ONE {level_guide} related to {theme} that most learners do not use every day.\n"
+            "STRICTLY avoid common everyday words like courage, drive, happy, spark, honest, calm, focus, thrive, or journey.\n"
+            f"You MUST NOT pick any word or phrase from this forbidden list: {avoid_sample}\n\n"
+            "Return ONLY valid JSON with no preamble or code fences, using exactly these four string keys:\n"
+            '- "topic": the word or refined phrase (1 to 4 words).\n'
+            '- "search_word": one single searchable word or the exact phrase.\n'
+            '- "kind": either "Word" or "Phrase".\n'
+            '- "prompt": one thought-provoking speaking question under 18 words using the topic.'
+        )
 
-    print(f"[AI] Generated random topic '{topic}' (level={level})")
-    return {
-        "topic": topic,
-        "search_word": search_word,
-        "kind": kind,
-        "prompt": speaking_prompt,
-    }
+        parsed = _call_groq_json(prompt, max_tokens=170, temperature=0.95)
+        topic = str(parsed.get("topic", "")).strip()
+        search_word_raw = str(parsed.get("search_word", "")).strip()
+        search_word = search_word_raw or topic
+        kind = "Phrase" if str(parsed.get("kind", "")).strip().lower() == "phrase" else "Word"
+        speaking_prompt = str(parsed.get("prompt", "")).strip()
+
+        if not topic or not speaking_prompt:
+            last_error = "AI topic response was missing required fields."
+            continue
+
+        if topic.lower() in normalized_excluded:
+            normalized_excluded.add(topic.lower())
+            last_error = f"AI suggested an already visited topic ('{topic}')."
+            continue
+
+        print(f"[AI] Generated random topic '{topic}' (level={level}, attempt={attempt + 1})")
+        return {
+            "topic": topic,
+            "search_word": search_word,
+            "kind": kind,
+            "prompt": speaking_prompt,
+        }
+
+    raise RuntimeError(last_error)
 
 
 FILLER_PATTERNS = [
@@ -231,10 +273,13 @@ def analyze_speech(
     transcript: str,
     duration_seconds: int = 0,
     previous_session: Optional[dict] = None,
+    unclear_words: Optional[list[str]] = None,
 ) -> dict:
-    """Analyze a spoken transcript for summary, fillers/mumbling, vocabulary gaps, grammar, structure, lacks, tomorrow plan, and progress."""
+    """Analyze a spoken transcript using a fair 4-part rubric (clarity, grammar, fluency, vocabulary)."""
     detected_fillers = detect_filler_words(transcript)
     filler_hint = ", ".join(detected_fillers) if detected_fillers else "none detected automatically"
+    unclear_clean = [w.strip() for w in (unclear_words or []) if w and w.strip()][:12]
+    unclear_hint = ", ".join(unclear_clean) if unclear_clean else "none flagged by microphone"
 
     prev_context = "None yet (this is the user's very first recorded speech)."
     if previous_session:
@@ -243,35 +288,52 @@ def analyze_speech(
         prev_context = (
             f'Previous session ({previous_session.get("practiced_on", "earlier")}): '
             f'topic="{previous_session.get("topic", "")}", '
-            f'score={previous_session.get("score", 0)}/100, '
+            f'score={previous_session.get("score", 0)}/100 '
+            f'(clarity={previous_session.get("clarity_score", 0)}, '
+            f'grammar={previous_session.get("grammar_score", 0)}, '
+            f'fluency={previous_session.get("fluency_score", 0)}, '
+            f'vocabulary={previous_session.get("vocabulary_score", 0)}), '
             f'previous fillers=[{prev_fillers}], '
             f'previous lacks=[{prev_lacks}], '
             f'previous transcript excerpt="{previous_session.get("transcript", "")[:260]}"'
         )
 
     prompt = (
-        "You are a clear, encouraging English speaking coach reviewing a learner's spoken transcript.\n"
+        "You are a fair, encouraging English speaking coach reviewing a learner's SPOKEN transcript.\n"
+        "IMPORTANT SCORING RULES:\n"
+        "- This text came from live speech recognition (voice-to-text), so NEVER penalize missing punctuation, capitalization, or small accent mis-transcriptions.\n"
+        "- Score honestly across the FULL 0-25 range for each category (do NOT cluster every learner around 40/100):\n"
+        "  * 18-25 = clear, understandable, effective communication with minor flaws\n"
+        "  * 12-17 = understandable with noticeable grammar, fluency, or vocabulary gaps\n"
+        "  * 6-11  = fragmented or very short speech with frequent errors\n"
+        "  * 0-5   = almost no meaningful speech\n"
         f'Topic: "{topic}"\n'
         f"Duration: {duration_seconds} seconds\n"
-        f'Detected filler words / repeats: {filler_hint}\n'
+        f"Word count: {len(transcript.split())}\n"
+        f"Detected filler words / repeats: {filler_hint}\n"
+        f"Low-confidence (possibly unclearly pronounced) words: {unclear_hint}\n"
         f'Transcript: "{transcript}"\n\n'
         f"Comparison data: {prev_context}\n\n"
         "Return ONLY valid JSON with these exact keys:\n"
-        '- "score": integer 0 to 100 estimating clarity, grammar, fluency, and vocabulary.\n'
-        '- "summary": 2 concise sentences summarizing what they spoke about and their overall delivery.\n'
-        '- "corrected_text": a natural, corrected version of the full speech keeping their ideas.\n'
+        '- "clarity_score": integer 0 to 25 (how clearly the message comes across).\n'
+        '- "grammar_score": integer 0 to 25 (verb tense, articles, sentence structure; ignore missing commas/periods).\n'
+        '- "fluency_score": integer 0 to 25 (flow, pacing, low fillers and restarts).\n'
+        '- "vocabulary_score": integer 0 to 25 (word variety and relevance to the topic).\n'
+        '- "score_reason": 1 plain sentence explaining WHY this exact total score was given for this specific speech.\n'
+        '- "summary": 2 concise sentences summarizing what they actually spoke about and their overall delivery.\n'
+        '- "corrected_text": a natural, corrected version of the full speech keeping their exact ideas.\n'
         '- "corrections": array of 1 to 5 objects with "original", "corrected", and "reason" '
-        "(cover grammar, word structure, sentence making, and awkward phrasing).\n"
-        '- "filler_words": array of short strings listing filler words, hesitations, or signs of mumbling/unclear phrasing found.\n'
-        '- "vocabulary_gaps": array of 2 to 4 short strings like \'"good" -> "compelling" or "effective"\' showing stronger word choices.\n'
-        '- "strengths": array of 2 short strings about what the speaker did well today.\n'
-        '- "lacks": array of 2 to 4 short areas needing improvement (grammar, word structure, sentence making, filler words, vocabulary gap, pacing).\n'
-        '- "tomorrow_plan": array of 2 to 3 concrete speaking drills for tomorrow.\n'
+        "(cover grammar, word structure, sentence making, and awkward phrasing from THIS speech).\n"
+        '- "filler_words": array of short strings listing filler words, hesitations, or repeated phrases found.\n'
+        '- "vocabulary_gaps": array of 2 to 4 short strings like \'"good" -> "compelling" or "effective"\' showing stronger choices.\n'
+        '- "strengths": array of 2 short strings about what the speaker did well in THIS speech.\n'
+        '- "lacks": array of 2 to 4 specific areas needing improvement in THIS exact speech (quote their words when helpful).\n'
+        '- "tomorrow_plan": array of 2 to 3 concrete, practical drills specifically for THIS topic and their exact errors.\n'
         '- "progress_vs_previous": 1 to 2 honest, encouraging sentences comparing today against the previous session '
-        "(specifically mentioning what improved in score, grammar, fillers, or vocabulary; or setting a baseline if first speech)."
+        "(mentioning exact changes in score, clarity, grammar, fillers, or vocabulary; or setting a clear baseline if first speech)."
     )
 
-    parsed = _call_groq_json(prompt, max_tokens=900, temperature=0.35)
+    parsed = _call_groq_json(prompt, max_tokens=1100, temperature=0.35)
 
     corrections = []
     for item in parsed.get("corrections") or []:
@@ -288,29 +350,48 @@ def analyze_speech(
             return []
         return [str(x).strip() for x in val if str(x).strip()][:6]
 
-    try:
-        score = max(0, min(100, int(parsed.get("score", 65))))
-    except (TypeError, ValueError):
-        score = 65
+    def _clamp_sub(val, default=14) -> int:
+        try:
+            return max(0, min(25, int(val)))
+        except (TypeError, ValueError):
+            return default
+
+    clarity_score = _clamp_sub(parsed.get("clarity_score"))
+    grammar_score = _clamp_sub(parsed.get("grammar_score"))
+    fluency_score = _clamp_sub(parsed.get("fluency_score"))
+    vocabulary_score = _clamp_sub(parsed.get("vocabulary_score"))
+    score = clarity_score + grammar_score + fluency_score + vocabulary_score
 
     ai_fillers = _clean_list(parsed.get("filler_words"))
     merged_fillers = list(dict.fromkeys(detected_fillers + ai_fillers))[:8]
 
+    score_reason = str(parsed.get("score_reason", "")).strip() or (
+        f"Clarity {clarity_score}/25, Grammar {grammar_score}/25, Fluency {fluency_score}/25, Vocabulary {vocabulary_score}/25."
+    )
     summary = str(parsed.get("summary", "")).strip() or (
         f'You spoke for {duration_seconds} seconds on "{topic}". Review the corrections below to sharpen clarity.'
     )
     corrected_text = str(parsed.get("corrected_text", transcript)).strip() or transcript
     progress = str(parsed.get("progress_vs_previous", "")).strip() or (
-        "Great start! This speech sets your baseline so tomorrow we can measure your progress."
+        "Great start! This speech sets your baseline so your next speech can measure exact improvement."
     )
 
-    print(f"[AI] Analyzed speech for topic '{topic}' (score={score}, fillers={len(merged_fillers)})")
+    print(
+        f"[AI] Analyzed speech for '{topic}' "
+        f"(score={score} [{clarity_score}/{grammar_score}/{fluency_score}/{vocabulary_score}], fillers={len(merged_fillers)}, unclear={len(unclear_clean)})"
+    )
     return {
         "score": score,
+        "clarity_score": clarity_score,
+        "grammar_score": grammar_score,
+        "fluency_score": fluency_score,
+        "vocabulary_score": vocabulary_score,
+        "score_reason": score_reason,
         "summary": summary,
         "corrected_text": corrected_text,
         "corrections": corrections,
         "filler_words": merged_fillers,
+        "unclear_words": unclear_clean,
         "vocabulary_gaps": _clean_list(parsed.get("vocabulary_gaps")),
         "strengths": _clean_list(parsed.get("strengths")),
         "lacks": _clean_list(parsed.get("lacks")),

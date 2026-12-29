@@ -38,6 +38,9 @@ class WordResponse(BaseModel):
     memory_trick: Optional[str] = None
     is_phrase: bool = False
     word_breakdown: list[WordBreakdownItem] = []
+    origin_language: Optional[str] = None
+    literal_meaning: Optional[str] = None
+    pronunciation_hint: Optional[str] = None
 
 
 class WordHelpResponse(BaseModel):
@@ -111,6 +114,26 @@ class RandomTopicItem(BaseModel):
     prompt: str
 
 
+class RandomTopicHistoryCreate(BaseModel):
+    topic: str
+    search_word: str
+    kind: str = "Word"
+    prompt: str
+    level: str = "advanced"
+
+
+class RandomTopicHistoryItem(BaseModel):
+    id: int
+    topic: str
+    search_word: str
+    kind: str
+    prompt: str
+    level: str
+    recorded: bool
+    created_on: str
+    created_at: datetime
+
+
 class UserRegister(BaseModel):
     name: str
     email: str
@@ -134,6 +157,7 @@ class SpeechAnalyzeRequest(BaseModel):
     topic: str
     transcript: str
     duration_seconds: int = 0
+    unclear_words: list[str] = []
 
 
 class SpeechCorrection(BaseModel):
@@ -151,12 +175,18 @@ class SpeechSessionResponse(BaseModel):
     summary: str = ""
     corrections: list[SpeechCorrection] = []
     filler_words: list[str] = []
+    unclear_words: list[str] = []
     vocabulary_gaps: list[str] = []
     strengths: list[str] = []
     lacks: list[str] = []
     tomorrow_plan: list[str] = []
     progress_vs_previous: str
     score: int
+    clarity_score: int = 0
+    grammar_score: int = 0
+    fluency_score: int = 0
+    vocabulary_score: int = 0
+    score_reason: str = ""
     practiced_on: str
     created_at: datetime
 
@@ -236,9 +266,33 @@ class ActivityFeedItem(BaseModel):
     date: str
 
 
+class SpeechProgressOverview(BaseModel):
+    total_speeches: int = 0
+    average_score: int = 0
+    latest_score: Optional[int] = None
+    score_delta: Optional[int] = None
+
+
+class SpeechProgressDetailItem(BaseModel):
+    id: int
+    topic: str
+    practiced_on: str
+    score: int
+    clarity_score: int = 0
+    grammar_score: int = 0
+    fluency_score: int = 0
+    vocabulary_score: int = 0
+    score_reason: str = ""
+    top_lack: str = ""
+    next_action: str = ""
+    progress_vs_previous: str = ""
+
+
 class ProgressResponse(BaseModel):
     today: str
     today_summary: TodayProgressSummary
     week_summary: WeekProgressSummary
     daily_breakdown: list[DailyProgressItem] = []
     recent_activity: list[ActivityFeedItem] = []
+    speech_overview: SpeechProgressOverview = SpeechProgressOverview()
+    recent_speeches: list[SpeechProgressDetailItem] = []

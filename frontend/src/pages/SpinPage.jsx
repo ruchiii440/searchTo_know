@@ -1,16 +1,45 @@
-import { useState, useRef, useEffect } from "react";
-import { ArrowIcon } from "../components/Icons";
+import { useState, useRef, useEffect, useCallback } from "react";
+import { Link } from "react-router-dom";
+import { ArrowIcon, CloseIcon } from "../components/Icons";
 import SpeechCoach from "../components/SpeechCoach";
-import { getRandomTopics } from "../api";
+import {
+  getRandomTopics,
+  getRandomTopicHistory,
+  saveRandomTopicHistory,
+  deleteRandomTopicHistory,
+} from "../api";
 
 const SHUFFLE_INTERVAL_MS = 85;
 const SHUFFLE_DURATION_MS = 1600;
 const TIMER_TOTAL_SECONDS = 10 * 60; // 10 minutes
+const SEEN_BACKUP_KEY = "stk_seen_topics";
+const ORIGINAL_TITLE = "Search To Know";
+
 const LEVELS = [
   { id: "intermediate", label: "Intermediate" },
   { id: "advanced", label: "Advanced" },
   { id: "ielts", label: "IELTS" },
 ];
+
+const SPEECH_DURATIONS = [1, 2, 5];
+
+function loadSeenBackup() {
+  try {
+    const raw = localStorage.getItem(SEEN_BACKUP_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSeenBackup(list) {
+  try {
+    localStorage.setItem(SEEN_BACKUP_KEY, JSON.stringify(list.slice(-300)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function shuffleList(items) {
   const copy = [...items];
@@ -27,35 +56,48 @@ function formatTime(totalSeconds) {
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-function playChimeBurst(audioCtx) {
+function playAlarmRing(audioCtx) {
   if (!audioCtx) return;
   if (audioCtx.state === "suspended") {
     audioCtx.resume().catch(() => {});
   }
 
   const now = audioCtx.currentTime;
-  const notes = [659.25, 783.99, 1046.5];
+  const pattern = [
+    { freq: 880, offset: 0, dur: 0.18 },
+    { freq: 1174.66, offset: 0.2, dur: 0.2 },
+    { freq: 880, offset: 0.45, dur: 0.18 },
+    { freq: 1174.66, offset: 0.65, dur: 0.28 },
+  ];
 
-  notes.forEach((freq, idx) => {
+  pattern.forEach(({ freq, offset, dur }) => {
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, now + idx * 0.22);
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(freq, now + offset);
 
-    gain.gain.setValueAtTime(0.001, now + idx * 0.22);
-    gain.gain.exponentialRampToValueAtTime(0.22, now + idx * 0.22 + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.22 + 0.45);
+    gain.gain.setValueAtTime(0.001, now + offset);
+    gain.gain.exponentialRampToValueAtTime(0.32, now + offset + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
 
     osc.connect(gain);
     gain.connect(audioCtx.destination);
-    osc.start(now + idx * 0.22);
-    osc.stop(now + idx * 0.22 + 0.48);
+    osc.start(now + offset);
+    osc.stop(now + offset + dur + 0.04);
   });
+
+  if (typeof navigator !== "undefined" && navigator.vibrate) {
+    try {
+      navigator.vibrate([300, 150, 300]);
+    } catch {
+      // ignore vibration errors
+    }
+  }
 }
 
 export default function SpinPage() {
   const [level, setLevel] = useState("advanced");
-  const [speechDuration, setSpeechDuration] = useState(1); // 1 or 2 min
+  const [speechDuration, setSpeechDuration] = useState(1); // 1, 2, or 5 min
   const [shuffling, setShuffling] = useState(false);
   const [displayWord, setDisplayWord] = useState("");
   const [result, setResult] = useState(null);
@@ -67,40 +109,116 @@ export default function SpinPage() {
   const [showCoach, setShowCoach] = useState(false);
   const [autoStartCoach, setAutoStartCoach] = useState(false);
 
-  const seenRef = useRef([]);
+  const [topicHistory, setTopicHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+
+  const seenRef = useRef(loadSeenBackup());
   const shuffleTimer = useRef(null);
   const stopTimer = useRef(null);
   const countdownTimer = useRef(null);
   const alarmInterval = useRef(null);
+  const titleBlinkInterval = useRef(null);
   const audioCtxRef = useRef(null);
+  const coachWrapRef = useRef(null);
 
-  function stopAlarm() {
+  const rememberSeen = useCallback((topicText) => {
+    const key = (topicText || "").trim().toLowerCase();
+    if (!key) return;
+    if (!seenRef.current.includes(key)) {
+      seenRef.current = [...seenRef.current, key];
+      saveSeenBackup(seenRef.current);
+    }
+  }, []);
+
+  const ensureAudioUnlocked = useCallback(() => {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return null;
+    if (!audioCtxRef.current) {
+      audioCtxRef.current = new AudioContextClass();
+    }
+    if (audioCtxRef.current.state === "suspended") {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  const stopAlarm = useCallback(() => {
     if (alarmInterval.current) {
-      clearTimeout(alarmInterval.current);
+      clearInterval(alarmInterval.current);
       alarmInterval.current = null;
     }
+    if (titleBlinkInterval.current) {
+      clearInterval(titleBlinkInterval.current);
+      titleBlinkInterval.current = null;
+    }
+    document.title = ORIGINAL_TITLE;
+    if (typeof navigator !== "undefined" && navigator.vibrate) {
+      try {
+        navigator.vibrate(0);
+      } catch {
+        // ignore vibration cancel errors
+      }
+    }
     setAlarmRinging(false);
-  }
+  }, []);
 
-  function clearCountdown() {
+  const clearCountdown = useCallback(() => {
     if (countdownTimer.current) {
       clearInterval(countdownTimer.current);
       countdownTimer.current = null;
     }
-  }
+  }, []);
 
-  function triggerAlarm() {
+  // Load saved random topic history on mount so topics never repeat even across refreshes
+  useEffect(() => {
+    async function loadHistory() {
+      try {
+        const rows = await getRandomTopicHistory(100);
+        setTopicHistory(rows);
+        rows.forEach((row) => rememberSeen(row.topic));
+      } catch {
+        // Keep local backup seen list if backend is temporarily unreachable
+      } finally {
+        setHistoryLoading(false);
+      }
+    }
+    loadHistory();
+  }, [rememberSeen]);
+
+  const triggerAlarm = useCallback(() => {
+    stopAlarm();
     setAlarmRinging(true);
-    setAutoStartCoach(true);
+    // Show the speaking studio so the user can immediately start recording,
+    // WITHOUT auto-starting the microphone over the ringing alarm.
+    setAutoStartCoach(false);
     setShowCoach(true);
-    playChimeBurst(audioCtxRef.current);
-    // Stop chime cue automatically after one quick replay so the microphone stays clear
-    if (alarmInterval.current) clearTimeout(alarmInterval.current);
-    alarmInterval.current = setTimeout(() => {
-      setAlarmRinging(false);
-      alarmInterval.current = null;
-    }, 2500);
-  }
+
+    const ctx = ensureAudioUnlocked();
+    playAlarmRing(ctx);
+
+    // Keep ringing every 1.5s until the user starts recording (or clicks Silence alarm)
+    alarmInterval.current = setInterval(() => {
+      playAlarmRing(audioCtxRef.current);
+    }, 1500);
+
+    // Flash browser tab title so the user notices even on another tab
+    let flash = false;
+    titleBlinkInterval.current = setInterval(() => {
+      flash = !flash;
+      document.title = flash ? "TIME UP! — Start recording" : ORIGINAL_TITLE;
+    }, 900);
+
+    // Optional browser notification if permission granted
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try {
+        new Notification("Time is up — Search To Know", {
+          body: "Your 10-minute prep timer ended. Start recording your speech now.",
+        });
+      } catch {
+        // ignore notification errors
+      }
+    }
+  }, [stopAlarm, ensureAudioUnlocked]);
 
   function startTenMinuteTimer() {
     clearCountdown();
@@ -128,16 +246,43 @@ export default function SpinPage() {
         audioCtxRef.current.close().catch(() => {});
       }
     };
-  }, []);
+  }, [clearCountdown, stopAlarm]);
 
-  function ensureAudioUnlocked() {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    if (!audioCtxRef.current) {
-      audioCtxRef.current = new AudioContextClass();
-    }
-    if (audioCtxRef.current.state === "suspended") {
-      audioCtxRef.current.resume().catch(() => {});
+  async function persistChosenTopic(chosen) {
+    rememberSeen(chosen.topic);
+    try {
+      const saved = await saveRandomTopicHistory({
+        topic: chosen.topic,
+        search_word: chosen.search_word || chosen.topic,
+        kind: chosen.kind || "Word",
+        prompt: chosen.prompt || "",
+        level,
+      });
+      setTopicHistory((prev) => {
+        const withoutDup = prev.filter(
+          (item) => item.topic.toLowerCase() !== saved.topic.toLowerCase()
+        );
+        return [saved, ...withoutDup];
+      });
+    } catch {
+      // Even if saving fails temporarily, local seen backup prevents immediate repeat
+      setTopicHistory((prev) => {
+        const key = chosen.topic.toLowerCase();
+        if (prev.some((item) => item.topic.toLowerCase() === key)) return prev;
+        return [
+          {
+            id: `local-${Date.now()}`,
+            topic: chosen.topic,
+            search_word: chosen.search_word || chosen.topic,
+            kind: chosen.kind || "Word",
+            prompt: chosen.prompt || "",
+            level,
+            recorded: false,
+            created_on: new Date().toISOString().slice(0, 10),
+          },
+          ...prev,
+        ];
+      });
     }
   }
 
@@ -153,45 +298,45 @@ export default function SpinPage() {
     setShuffling(true);
     setResult(null);
 
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+
     const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     let topics;
     try {
-      const fetched = await getRandomTopics(seenRef.current, {
+      topics = await getRandomTopics(seenRef.current, {
         level,
         aiFirst: true,
       });
-      // Keep the freshly generated AI topic at index 0 when available
-      topics = fetched;
     } catch (err) {
-      try {
-        seenRef.current = [];
-        const retry = await getRandomTopics([], { level, aiFirst: true });
-        topics = retry;
-      } catch {
-        setError(err.message || "Could not load a random topic right now.");
-        setShuffling(false);
-        return;
-      }
-    }
-
-    if (!topics || topics.length === 0) {
-      setError("No new topics available right now.");
+      // Never wipe seenRef here — doing so caused duplicate topics!
+      setError(err.message || "Could not load a new unique random topic right now.");
       setShuffling(false);
       return;
     }
 
-    const chosen = topics[0];
-    const visualShuffle = shuffleList(topics);
-    if (!seenRef.current.includes(chosen.topic.toLowerCase())) {
-      seenRef.current.push(chosen.topic.toLowerCase());
+    const seenSet = new Set(seenRef.current);
+    const unseenTopics = (topics || []).filter(
+      (item) => item?.topic && !seenSet.has(item.topic.trim().toLowerCase())
+    );
+    const chosen = unseenTopics[0] || topics?.[0];
+
+    if (!chosen) {
+      setError("No new unique topics available right now. Please try again.");
+      setShuffling(false);
+      return;
     }
+
+    const visualShuffle = shuffleList(topics);
 
     if (prefersReduced) {
       setDisplayWord(chosen.topic);
       setResult(chosen);
       setRevealKey((k) => k + 1);
       setShuffling(false);
+      persistChosenTopic(chosen);
       startTenMinuteTimer();
       return;
     }
@@ -210,15 +355,67 @@ export default function SpinPage() {
       setResult(chosen);
       setRevealKey((k) => k + 1);
       setShuffling(false);
+      persistChosenTopic(chosen);
       startTenMinuteTimer();
     }, SHUFFLE_DURATION_MS);
   }
 
-  function handleSpeakNow() {
+  function handleSpeakNow(autoStart = false) {
     ensureAudioUnlocked();
     stopAlarm();
+    setAutoStartCoach(autoStart);
+    setShowCoach(true);
+    setTimeout(() => {
+      coachWrapRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  }
+
+  function handleRecordPreviousTopic(item) {
+    ensureAudioUnlocked();
+    stopAlarm();
+    clearCountdown();
+    setSecondsLeft(null);
+    setError("");
+    setResult({
+      topic: item.topic,
+      search_word: item.search_word || item.topic,
+      kind: item.kind || "Word",
+      prompt: item.prompt || `Speak about "${item.topic}".`,
+    });
+    setDisplayWord(item.topic);
+    setRevealKey((k) => k + 1);
     setAutoStartCoach(false);
     setShowCoach(true);
+    setTimeout(() => {
+      coachWrapRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  }
+
+  function handleSpeechAnalyzed(finishedTopic) {
+    const key = (finishedTopic || "").trim().toLowerCase();
+    setTopicHistory((prev) =>
+      prev.map((item) =>
+        item.topic.toLowerCase() === key ? { ...item, recorded: true } : item
+      )
+    );
+  }
+
+  async function handleDeleteHistoryItem(item) {
+    if (String(item.id).startsWith("local-")) {
+      setTopicHistory((prev) => prev.filter((row) => row.id !== item.id));
+      return;
+    }
+    try {
+      await deleteRandomTopicHistory(item.id);
+      setTopicHistory((prev) => prev.filter((row) => row.id !== item.id));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function handleTestAlarm() {
+    const ctx = ensureAudioUnlocked();
+    playAlarmRing(ctx);
   }
 
   const timerProgress =
@@ -240,6 +437,15 @@ export default function SpinPage() {
                 <p className="spotlight-word">{result.topic}</p>
                 <p className="spotlight-prompt">{result.prompt}</p>
 
+                <div className="spotlight-links">
+                  <Link
+                    to={`/search?q=${encodeURIComponent(result.topic)}`}
+                    className="btn btn-secondary btn-compact"
+                  >
+                    Look up meaning
+                  </Link>
+                </div>
+
                 {secondsLeft !== null && (
                   <div className="topic-timer">
                     <p className={`timer-readout${alarmRinging ? " is-done" : ""}`}>
@@ -259,15 +465,24 @@ export default function SpinPage() {
                       />
                     </div>
                     {alarmRinging && (
-                      <div className="alarm-banner">
-                        <p>Time is up.</p>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-compact"
-                          onClick={stopAlarm}
-                        >
-                          Stop alarm
-                        </button>
+                      <div className="alarm-banner" role="alert">
+                        <p>Time is up — alarm is ringing until you start recording.</p>
+                        <div className="alarm-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-compact"
+                            onClick={() => handleSpeakNow(true)}
+                          >
+                            Start recording &amp; stop alarm
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-compact"
+                            onClick={stopAlarm}
+                          >
+                            Silence alarm
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -313,7 +528,7 @@ export default function SpinPage() {
               {item.label}
             </button>
           ))}
-          {[1, 2].map((mins) => (
+          {SPEECH_DURATIONS.map((mins) => (
             <button
               key={mins}
               type="button"
@@ -324,13 +539,21 @@ export default function SpinPage() {
               {mins} min speech
             </button>
           ))}
+          <button
+            type="button"
+            className="level-pill"
+            onClick={handleTestAlarm}
+            title="Preview the alarm ringtone"
+          >
+            Test alarm
+          </button>
         </div>
 
         {result && !showCoach && (
           <button
             type="button"
             className="btn btn-secondary btn-compact"
-            onClick={handleSpeakNow}
+            onClick={() => handleSpeakNow(false)}
           >
             Start speaking now
           </button>
@@ -339,13 +562,82 @@ export default function SpinPage() {
         {error && <p className="error-message">{error}</p>}
 
         {showCoach && (
-          <SpeechCoach
-            key={`${result?.topic || "practice"}-${revealKey}`}
-            topic={result?.topic || "Daily speaking practice"}
-            initialDuration={speechDuration}
-            autoStart={autoStartCoach}
-          />
+          <div ref={coachWrapRef} className="coach-anchor">
+            <SpeechCoach
+              key={`${result?.topic || "practice"}-${revealKey}-${speechDuration}`}
+              topic={result?.topic || "Daily speaking practice"}
+              initialDuration={speechDuration}
+              autoStart={autoStartCoach}
+              onRecordingStart={stopAlarm}
+              onAnalysisDone={handleSpeechAnalyzed}
+            />
+          </div>
         )}
+
+        <section className="glass-card panel-pad topic-history-card fade-rise">
+          <div className="section-row">
+            <div className="topic-history-heading">
+              <p className="eyebrow">Never lose a topic</p>
+              <h2>Random topic history</h2>
+            </div>
+            <span className="meta-pill tint-violet">
+              {topicHistory.length} unique {topicHistory.length === 1 ? "topic" : "topics"}
+            </span>
+          </div>
+
+          {historyLoading ? (
+            <p className="muted">Loading your topic history...</p>
+          ) : topicHistory.length === 0 ? (
+            <p className="muted">
+              Your past random topics will appear here so you can always come back and record them later.
+            </p>
+          ) : (
+            <ul className="topic-history-list">
+              {topicHistory.map((item) => (
+                <li key={item.id} className="topic-history-item">
+                  <div className="topic-history-main">
+                    <div className="topic-history-title-row">
+                      <strong>{item.topic}</strong>
+                      <span
+                        className={`meta-pill ${item.recorded ? "tint-mint" : "tint-blush"}`}
+                      >
+                        {item.recorded ? "Recorded" : "Not recorded yet"}
+                      </span>
+                    </div>
+                    <p className="muted topic-history-prompt">{item.prompt}</p>
+                    <span className="muted topic-history-date">
+                      {item.kind} · {item.created_on}
+                    </span>
+                  </div>
+                  <div className="topic-history-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-compact"
+                      onClick={() => handleRecordPreviousTopic(item)}
+                    >
+                      {item.recorded ? "Record again" : "Start recording"}
+                    </button>
+                    <Link
+                      to={`/search?q=${encodeURIComponent(item.topic)}`}
+                      className="btn btn-secondary btn-compact"
+                    >
+                      Meaning
+                    </Link>
+                    <button
+                      type="button"
+                      className="chip-delete-btn"
+                      onClick={() => handleDeleteHistoryItem(item)}
+                      aria-label={`Remove ${item.topic} from history`}
+                      title="Remove from history"
+                    >
+                      <CloseIcon />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
     </div>
   );

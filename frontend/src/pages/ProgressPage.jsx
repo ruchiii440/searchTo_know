@@ -31,6 +31,8 @@ export default function ProgressPage() {
   const week = data?.week_summary;
   const breakdown = data?.daily_breakdown || [];
   const activity = data?.recent_activity || [];
+  const speechOverview = data?.speech_overview;
+  const recentSpeeches = data?.recent_speeches || [];
 
   const maxDailyTotal = Math.max(
     1,
@@ -125,6 +127,100 @@ export default function ProgressPage() {
                 </div>
               </div>
             </section>
+
+            {/* Speaking score breakdown & exact improvements */}
+            {speechOverview && speechOverview.total_speeches > 0 && (
+              <section className="glass-card panel-pad fade-rise">
+                <div className="section-row">
+                  <div>
+                    <p className="eyebrow">Speaking rubric</p>
+                    <h3>Speaking score &amp; exact improvements</h3>
+                  </div>
+                  <Link to="/spin" className="btn btn-primary btn-compact">
+                    Practice speaking
+                  </Link>
+                </div>
+
+                <div className="stats-grid speech-overview-grid">
+                  <div className="rubric-card tint-violet">
+                    <span className="rubric-label">Latest score</span>
+                    <strong className="rubric-value">
+                      {speechOverview.latest_score ?? 0}/100
+                    </strong>
+                  </div>
+                  <div className="rubric-card tint-blue">
+                    <span className="rubric-label">Average score</span>
+                    <strong className="rubric-value">
+                      {speechOverview.average_score}/100
+                    </strong>
+                  </div>
+                  <div className="rubric-card tint-mint">
+                    <span className="rubric-label">Vs previous speech</span>
+                    <strong className="rubric-value">
+                      {speechOverview.score_delta === null || speechOverview.score_delta === undefined
+                        ? "Baseline"
+                        : `${speechOverview.score_delta >= 0 ? "+" : ""}${speechOverview.score_delta} pts`}
+                    </strong>
+                  </div>
+                  <div className="rubric-card tint-blush">
+                    <span className="rubric-label">Total speeches</span>
+                    <strong className="rubric-value">
+                      {speechOverview.total_speeches}
+                    </strong>
+                  </div>
+                </div>
+
+                <ul className="speech-detail-list">
+                  {recentSpeeches.map((sp) => (
+                    <li key={sp.id} className="speech-detail-item">
+                      <div className="section-row">
+                        <div>
+                          <strong>{sp.topic}</strong>
+                          <span className="muted"> — {sp.practiced_on}</span>
+                        </div>
+                        <span className="meta-pill tint-blue">{sp.score}/100</span>
+                      </div>
+
+                      {(sp.clarity_score > 0 ||
+                        sp.grammar_score > 0 ||
+                        sp.fluency_score > 0 ||
+                        sp.vocabulary_score > 0) && (
+                        <div className="tag-list">
+                          <span className="meta-pill tint-violet">
+                            Clarity {sp.clarity_score}/25
+                          </span>
+                          <span className="meta-pill tint-blue">
+                            Grammar {sp.grammar_score}/25
+                          </span>
+                          <span className="meta-pill tint-mint">
+                            Fluency {sp.fluency_score}/25
+                          </span>
+                          <span className="meta-pill tint-blush">
+                            Vocabulary {sp.vocabulary_score}/25
+                          </span>
+                        </div>
+                      )}
+
+                      {sp.score_reason && (
+                        <p className="muted speech-detail-line">
+                          <strong>Why this score:</strong> {sp.score_reason}
+                        </p>
+                      )}
+                      {sp.top_lack && (
+                        <p className="speech-detail-line">
+                          <strong>Needs work:</strong> {sp.top_lack}
+                        </p>
+                      )}
+                      {sp.next_action && (
+                        <p className="speech-detail-line">
+                          <strong>Next step:</strong> {sp.next_action}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             {/* 7-day breakdown */}
             <section className="glass-card panel-pad fade-rise">

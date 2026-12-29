@@ -1,6 +1,23 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { analyzeSpeech, getSpeechHistory } from "../api";
 
+const ACCENT_OPTIONS = [
+  { code: "en-IN", label: "English (India)" },
+  { code: "en-US", label: "English (US)" },
+  { code: "en-GB", label: "English (UK)" },
+];
+
+const DURATION_OPTIONS = [1, 2, 5];
+
+function getDefaultAccent() {
+  if (typeof navigator !== "undefined" && navigator.language) {
+    const lang = navigator.language.toLowerCase();
+    if (lang.startsWith("en-in")) return "en-IN";
+    if (lang.startsWith("en-gb")) return "en-GB";
+  }
+  return "en-US";
+}
+
 function formatClock(totalSeconds) {
   const mins = Math.floor(totalSeconds / 60);
   const secs = totalSeconds % 60;
@@ -11,10 +28,16 @@ export default function SpeechCoach({
   topic = "Daily speaking practice",
   initialDuration = 1,
   autoStart = false,
+  onRecordingStart,
+  onAnalysisDone,
 }) {
   const [durationMinutes, setDurationMinutes] = useState(initialDuration);
+  const [accentLang, setAccentLang] = useState(getDefaultAccent);
   const [useCamera, setUseCamera] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [micStatus, setMicStatus] = useState("");
+  const [interimText, setInterimText] = useState("");
+  const [unclearWords, setUnclearWords] = useState([]);
   const [elapsed, setElapsed] = useState(0);
   const [transcript, setTranscript] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
@@ -31,8 +54,11 @@ export default function SpeechCoach({
   const elapsedRef = useRef(0);
   const transcriptRef = useRef("");
   const finalTranscriptRef = useRef("");
+  const unclearSetRef = useRef(new Set());
+  const isRecordingRef = useRef(false);
 
   const stopMedia = useCallback(() => {
+    isRecordingRef.current = false;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -61,17 +87,19 @@ export default function SpeechCoach({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    setInterimText("");
     setRecording(false);
   }, []);
 
   const runAnalysis = useCallback(async () => {
     stopMedia();
+    setMicStatus("");
     setError("");
 
     const text = transcriptRef.current.trim();
     if (text.length < 8) {
       setError(
-        "Recording finished, but not enough speech text was captured. Type or dictate your speech below with Wispr Flow and click Analyze my speech."
+        "Recording finished, but not enough speech text was captured. Try switching the accent dropdown above (or use Chrome/Edge or Wispr Flow), then click Analyze my speech."
       );
       return;
     }
@@ -82,15 +110,19 @@ export default function SpeechCoach({
         topic,
         transcript: text,
         durationSeconds: elapsedRef.current,
+        unclearWords: Array.from(unclearSetRef.current).slice(0, 12),
       });
       setFeedback(result);
       setHistory((prev) => [result, ...prev].slice(0, 10));
+      if (onAnalysisDone) {
+        onAnalysisDone(topic, result);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setAnalyzing(false);
     }
-  }, [stopMedia, topic]);
+  }, [stopMedia, topic, onAnalysisDone]);
 
   useEffect(() => {
     async function loadHistory() {
@@ -109,20 +141,32 @@ export default function SpeechCoach({
   }, [stopMedia]);
 
   const startRecording = useCallback(async () => {
-    if (recording) return;
+    if (isRecordingRef.current) return;
+    if (onRecordingStart) {
+      onRecordingStart();
+    }
+
     setError("");
     setFeedback(null);
     setElapsed(0);
+    setInterimText("");
+    setUnclearWords([]);
+    setMicStatus("Starting microphone...");
     elapsedRef.current = 0;
     finalTranscriptRef.current = "";
     transcriptRef.current = "";
+    unclearSetRef.current = new Set();
     setTranscript("");
 
     const hasMedia = Boolean(navigator.mediaDevices?.getUserMedia);
     if (hasMedia) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
           video: useCamera,
         });
         streamRef.current = stream;
@@ -136,7 +180,7 @@ export default function SpeechCoach({
         }
       } catch {
         setError(
-          "Could not access microphone/camera. You can still type or dictate your speech below with Wispr Flow."
+          "Could not access microphone/camera. Please allow mic permission in your browser, or dictate below with Wispr Flow."
         );
       }
     }
@@ -146,26 +190,53 @@ export default function SpeechCoach({
       const rec = new SpeechRec();
       rec.continuous = true;
       rec.interimResults = true;
-      rec.lang = "en-US";
+      rec.maxAlternatives = 3;
+      rec.lang = accentLang;
+
+      rec.onstart = () => {
+        setMicStatus(`Listening clearly (${accentLang}) — speak naturally`);
+      };
+
       rec.onresult = (event) => {
         let interim = "";
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          const chunk = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
+          const resultObj = event.results[i];
+          const best = resultObj[0];
+          const chunk = (best?.transcript || "").trim();
+          if (!chunk) continue;
+
+          if (resultObj.isFinal) {
             finalTranscriptRef.current += `${chunk} `;
+            // Track low-confidence phrases so the user knows which pronounced words sounded unclear
+            if (typeof best.confidence === "number" && best.confidence > 0 && best.confidence < 0.72) {
+              unclearSetRef.current.add(chunk);
+              setUnclearWords(Array.from(unclearSetRef.current).slice(0, 12));
+            }
           } else {
-            interim += chunk;
+            interim += `${chunk} `;
           }
         }
         const combined = `${finalTranscriptRef.current}${interim}`.trim();
         transcriptRef.current = combined;
+        setInterimText(interim.trim());
         setTranscript(combined);
+        setMicStatus(`Listening clearly (${accentLang}) — capturing your words`);
       };
-      rec.onerror = () => {
-        // Fallback: user can still type or dictate with Wispr Flow
+
+      rec.onerror = (event) => {
+        if (event.error === "no-speech") {
+          setMicStatus("No speech detected yet — speak closer to your mic");
+        } else if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          setMicStatus("Microphone permission blocked in browser");
+        } else if (event.error === "network") {
+          setMicStatus("Voice recognition network hiccup — reconnecting...");
+        } else {
+          setMicStatus(`Mic note: ${event.error} (you can also type or use Wispr Flow)`);
+        }
       };
+
       rec.onend = () => {
-        if (recognitionRef.current === rec) {
+        if (isRecordingRef.current && recognitionRef.current === rec) {
           try {
             rec.start();
           } catch {
@@ -173,14 +244,20 @@ export default function SpeechCoach({
           }
         }
       };
+
       try {
         rec.start();
         recognitionRef.current = rec;
       } catch {
-        // ignore start error
+        setMicStatus("Could not start live speech recognition — use Wispr Flow or type below");
       }
+    } else {
+      setMicStatus(
+        "Live speech-to-text is unavailable in this browser. Use Chrome/Edge or dictate with Wispr Flow below."
+      );
     }
 
+    isRecordingRef.current = true;
     setRecording(true);
     const limitSeconds = durationMinutes * 60;
     const startMs = Date.now();
@@ -188,12 +265,11 @@ export default function SpeechCoach({
       const secs = Math.floor((Date.now() - startMs) / 1000);
       elapsedRef.current = secs;
       setElapsed(secs);
-      // Automatically stop and analyze when the 1- or 2-minute timer ends
       if (secs >= limitSeconds) {
         runAnalysis();
       }
     }, 500);
-  }, [recording, useCamera, durationMinutes, runAnalysis]);
+  }, [useCamera, accentLang, durationMinutes, runAnalysis, onRecordingStart]);
 
   useEffect(() => {
     if (autoStart && !startedRef.current) {
@@ -219,23 +295,35 @@ export default function SpeechCoach({
 
       <div className="coach-controls">
         <div className="duration-group" role="group" aria-label="Speech length">
-          <button
-            type="button"
-            className={`btn btn-compact ${durationMinutes === 1 ? "btn-primary" : "btn-secondary"}`}
-            disabled={recording}
-            onClick={() => setDurationMinutes(1)}
-          >
-            1 min
-          </button>
-          <button
-            type="button"
-            className={`btn btn-compact ${durationMinutes === 2 ? "btn-primary" : "btn-secondary"}`}
-            disabled={recording}
-            onClick={() => setDurationMinutes(2)}
-          >
-            2 min
-          </button>
+          {DURATION_OPTIONS.map((mins) => (
+            <button
+              key={mins}
+              type="button"
+              className={`btn btn-compact ${durationMinutes === mins ? "btn-primary" : "btn-secondary"}`}
+              disabled={recording}
+              onClick={() => setDurationMinutes(mins)}
+            >
+              {mins} min
+            </button>
+          ))}
         </div>
+
+        <label className="accent-select-wrap">
+          <span className="sr-only">Speech recognition accent</span>
+          <select
+            className="accent-select"
+            value={accentLang}
+            disabled={recording}
+            onChange={(e) => setAccentLang(e.target.value)}
+            aria-label="Speech recognition accent"
+          >
+            {ACCENT_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <label className="camera-toggle">
           <input
@@ -250,12 +338,25 @@ export default function SpeechCoach({
 
       {recording && (
         <div className="plain-callout tint-violet">
-          <span className="callout-label">Recording live — stops automatically at 00:00</span>
+          <span className="callout-label">
+            Recording live — stops &amp; analyzes automatically at 00:00
+          </span>
           <p className="timer-readout">{formatClock(remaining)}</p>
           <div className="timer-track">
             <div className="timer-fill" style={{ width: `${progressPct}%` }} />
           </div>
+          {micStatus && <p className="mic-status-line">{micStatus}</p>}
+          {interimText && (
+            <p className="interim-preview">
+              <span className="muted">Hearing now: </span>
+              {interimText}
+            </p>
+          )}
         </div>
+      )}
+
+      {!recording && micStatus && (
+        <p className="ai-note">{micStatus}</p>
       )}
 
       {useCamera && (
@@ -276,7 +377,14 @@ export default function SpeechCoach({
             Start {durationMinutes}-min recording
           </button>
         ) : (
-          <button type="button" className="btn btn-secondary" onClick={stopMedia}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              stopMedia();
+              setMicStatus("Recording stopped. Review your words below, then click Analyze my speech.");
+            }}
+          >
             Stop recording
           </button>
         )}
@@ -291,15 +399,30 @@ export default function SpeechCoach({
         </button>
       </div>
 
+      {unclearWords.length > 0 && (
+        <div className="plain-callout tint-blush">
+          <span className="callout-label">
+            Pronounced phrases that sounded unclear (say slowly next time)
+          </span>
+          <div className="tag-list">
+            {unclearWords.map((word, idx) => (
+              <span key={idx} className="tag-pill">
+                {word}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="field-group">
         <label htmlFor="speech-transcript">
-          Speech transcript (auto-captured or dictate with Wispr Flow)
+          Speech transcript (auto-captured clearly — edit or dictate with Wispr Flow)
         </label>
         <textarea
           id="speech-transcript"
           className="coach-textarea"
           rows={5}
-          placeholder={`Speak for ${durationMinutes} minute${durationMinutes > 1 ? "s" : ""}. Your words appear here, and analysis runs automatically when the timer ends.`}
+          placeholder={`Speak for ${durationMinutes} minute${durationMinutes > 1 ? "s" : ""}. Your words appear live here, and analysis runs automatically when the timer ends.`}
           value={transcript}
           onChange={(e) => {
             transcriptRef.current = e.target.value;
@@ -317,8 +440,42 @@ export default function SpeechCoach({
             <div>
               <span className="callout-label">Today&apos;s speaking score</span>
               <p className="report-score">{feedback.score} / 100</p>
+              {feedback.score_reason && (
+                <p className="muted score-reason-text">{feedback.score_reason}</p>
+              )}
             </div>
             <span className="meta-pill">{feedback.practiced_on}</span>
+          </div>
+
+          <div className="rubric-grid">
+            <div className="rubric-card tint-violet">
+              <span className="rubric-label">Clarity</span>
+              <strong className="rubric-value">{feedback.clarity_score ?? 0}/25</strong>
+              <div className="rubric-bar">
+                <div style={{ width: `${Math.round(((feedback.clarity_score ?? 0) / 25) * 100)}%` }} />
+              </div>
+            </div>
+            <div className="rubric-card tint-blue">
+              <span className="rubric-label">Grammar</span>
+              <strong className="rubric-value">{feedback.grammar_score ?? 0}/25</strong>
+              <div className="rubric-bar">
+                <div style={{ width: `${Math.round(((feedback.grammar_score ?? 0) / 25) * 100)}%` }} />
+              </div>
+            </div>
+            <div className="rubric-card tint-mint">
+              <span className="rubric-label">Fluency</span>
+              <strong className="rubric-value">{feedback.fluency_score ?? 0}/25</strong>
+              <div className="rubric-bar">
+                <div style={{ width: `${Math.round(((feedback.fluency_score ?? 0) / 25) * 100)}%` }} />
+              </div>
+            </div>
+            <div className="rubric-card tint-blush">
+              <span className="rubric-label">Vocabulary</span>
+              <strong className="rubric-value">{feedback.vocabulary_score ?? 0}/25</strong>
+              <div className="rubric-bar">
+                <div style={{ width: `${Math.round(((feedback.vocabulary_score ?? 0) / 25) * 100)}%` }} />
+              </div>
+            </div>
           </div>
 
           {feedback.summary && (
@@ -329,9 +486,19 @@ export default function SpeechCoach({
           )}
 
           <div className="plain-callout tint-violet">
-            <span className="callout-label">Progress compared to previous day</span>
+            <span className="callout-label">Progress compared to previous speech</span>
             <p>{feedback.progress_vs_previous}</p>
           </div>
+
+          {feedback.unclear_words?.length > 0 && (
+            <div className="plain-callout tint-blush">
+              <span className="callout-label">Pronunciation clarity check</span>
+              <p>
+                Practice pronouncing these clearly and slowly:{" "}
+                <strong>{feedback.unclear_words.join(", ")}</strong>
+              </p>
+            </div>
+          )}
 
           <div className="report-two-col">
             <div className="plain-callout tint-blush">
@@ -383,7 +550,7 @@ export default function SpeechCoach({
 
           <div className="report-two-col">
             <div className="plain-callout tint-blue">
-              <span className="callout-label">Areas to improve today</span>
+              <span className="callout-label">Exactly what to improve for this speech</span>
               <ul className="simple-bullets">
                 {(feedback.lacks || []).map((item, idx) => (
                   <li key={idx}>{item}</li>
@@ -392,7 +559,7 @@ export default function SpeechCoach({
             </div>
 
             <div className="plain-callout tint-blush">
-              <span className="callout-label">Build this tomorrow</span>
+              <span className="callout-label">Action drills for tomorrow</span>
               <ul className="simple-bullets">
                 {(feedback.tomorrow_plan || []).map((item, idx) => (
                   <li key={idx}>{item}</li>

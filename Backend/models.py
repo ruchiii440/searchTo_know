@@ -23,6 +23,9 @@ class Word(Base):
     example = Column(Text, nullable=True)
     memory_trick = Column(Text, nullable=True)
     word_breakdown_json = Column(Text, nullable=True)
+    origin_language = Column(String, nullable=True)
+    literal_meaning = Column(Text, nullable=True)
+    pronunciation_hint = Column(String, nullable=True)
     cached_at = Column(DateTime, default=utc_now, nullable=False)
 
 
@@ -63,6 +66,21 @@ class User(Base):
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
 
+class RandomTopicHistory(Base):
+    __tablename__ = "random_topic_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    topic_key = Column(String, unique=True, index=True, nullable=False)
+    topic = Column(String, nullable=False)
+    search_word = Column(String, nullable=False)
+    kind = Column(String, default="Word", nullable=False)
+    prompt = Column(Text, nullable=False)
+    level = Column(String, default="advanced", nullable=False)
+    recorded = Column(Integer, default=0, nullable=False)
+    created_on = Column(String, index=True, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+
+
 class SpeechSession(Base):
     __tablename__ = "speech_sessions"
 
@@ -74,11 +92,17 @@ class SpeechSession(Base):
     summary = Column(Text, default="", nullable=False)
     corrections_json = Column(Text, default="[]", nullable=False)
     filler_words_json = Column(Text, default="[]", nullable=False)
+    unclear_words_json = Column(Text, default="[]", nullable=False)
     vocabulary_gaps_json = Column(Text, default="[]", nullable=False)
     strengths_json = Column(Text, default="[]", nullable=False)
     lacks_json = Column(Text, default="[]", nullable=False)
     tomorrow_plan_json = Column(Text, default="[]", nullable=False)
     progress_vs_previous = Column(Text, nullable=False)
     score = Column(Integer, default=0, nullable=False)
+    clarity_score = Column(Integer, default=0, nullable=False)
+    grammar_score = Column(Integer, default=0, nullable=False)
+    fluency_score = Column(Integer, default=0, nullable=False)
+    vocabulary_score = Column(Integer, default=0, nullable=False)
+    score_reason = Column(Text, default="", nullable=False)
     practiced_on = Column(String, index=True, nullable=False)
     created_at = Column(DateTime, default=utc_now, nullable=False)

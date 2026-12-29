@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
+import { useState, useEffect, useRef } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { ArrowIcon } from "../components/Icons";
 import WordAiTools from "../components/WordAiTools";
 import {
@@ -67,7 +67,11 @@ function extractSynonyms(entry) {
 }
 
 export default function SearchPage() {
-  const [input, setInput] = useState("");
+  const [searchParams] = useSearchParams();
+  const initialQuery = (searchParams.get("q") || "").trim();
+  const lastQueryRef = useRef("");
+
+  const [input, setInput] = useState(initialQuery);
   const [entry, setEntry] = useState(null);
   const [loading, setLoading] = useState(false);
   const [aiNote, setAiNote] = useState("");
@@ -181,6 +185,15 @@ export default function SearchPage() {
     }
   }
 
+  useEffect(() => {
+    if (initialQuery && lastQueryRef.current !== initialQuery) {
+      lastQueryRef.current = initialQuery;
+      setInput(initialQuery);
+      runSearch(initialQuery);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery]);
+
   function handleSubmit(event) {
     event.preventDefault();
     const word = input.trim();
@@ -267,8 +280,8 @@ export default function SearchPage() {
         </div>
 
         <section className="glass-card panel-pad fade-rise">
-          <p className="eyebrow">Dictionary</p>
-          <h1 className="page-title">Search a word or phrase</h1>
+          <p className="eyebrow">Dictionary &amp; world phrases</p>
+          <h1 className="page-title">Search any word or phrase</h1>
           <form className="search-form" onSubmit={handleSubmit}>
             <label htmlFor="word-search" className="sr-only">
               Search for a word or phrase
@@ -277,7 +290,7 @@ export default function SearchPage() {
               id="word-search"
               className="search-input"
               type="text"
-              placeholder="Type a word or phrase (e.g. diplomatic situation)..."
+              placeholder="Any word, idiom, or Latin phrase (e.g. carpe diem, quid pro quo)..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
             />
@@ -298,9 +311,20 @@ export default function SearchPage() {
           <section className="glass-card panel-pad fade-rise" key={entry.word}>
             <div className="result-header">
               <h2 className="result-word">{entry.word}</h2>
-              {(entry.phonetic || firstMeaning?.partOfSpeech || entry.is_phrase) && (
+              {(entry.phonetic ||
+                entry.pronunciation_hint ||
+                entry.origin_language ||
+                firstMeaning?.partOfSpeech ||
+                entry.is_phrase) && (
                 <div className="result-meta">
-                  {entry.phonetic && <span className="meta-pill">{entry.phonetic}</span>}
+                  {(entry.pronunciation_hint || entry.phonetic) && (
+                    <span className="meta-pill">
+                      {entry.pronunciation_hint || entry.phonetic}
+                    </span>
+                  )}
+                  {entry.origin_language && (
+                    <span className="meta-pill tint-violet">{entry.origin_language}</span>
+                  )}
                   {entry.is_phrase ? (
                     <span className="meta-pill tint-blue">phrase</span>
                   ) : (
@@ -313,6 +337,13 @@ export default function SearchPage() {
                 </div>
               )}
             </div>
+
+            {entry.literal_meaning && (
+              <div className="plain-callout tint-blue">
+                <span className="callout-label">Literal translation</span>
+                <p>{entry.literal_meaning}</p>
+              </div>
+            )}
 
             {entry.plain_meaning && (
               <div className="plain-callout tint-mint">

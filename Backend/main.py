@@ -25,7 +25,11 @@ from services.ai import (
     generate_tone_variations,
     generate_word_help,
 )
-from services.dictionary import fetch_word
+from services.dictionary import (
+    fetch_wikipedia_fallback,
+    fetch_wiktionary_fallback,
+    fetch_word,
+)
 from services.random_topics import pick_unseen_topics
 
 
@@ -37,10 +41,19 @@ def ensure_speech_columns():
         "speech_sessions": {
             "summary": "TEXT NOT NULL DEFAULT ''",
             "filler_words_json": "TEXT NOT NULL DEFAULT '[]'",
+            "unclear_words_json": "TEXT NOT NULL DEFAULT '[]'",
             "vocabulary_gaps_json": "TEXT NOT NULL DEFAULT '[]'",
+            "clarity_score": "INTEGER NOT NULL DEFAULT 0",
+            "grammar_score": "INTEGER NOT NULL DEFAULT 0",
+            "fluency_score": "INTEGER NOT NULL DEFAULT 0",
+            "vocabulary_score": "INTEGER NOT NULL DEFAULT 0",
+            "score_reason": "TEXT NOT NULL DEFAULT ''",
         },
         "words": {
             "word_breakdown_json": "TEXT",
+            "origin_language": "TEXT",
+            "literal_meaning": "TEXT",
+            "pronunciation_hint": "TEXT",
         },
     }
     with engine.connect() as conn:
@@ -165,16 +178,23 @@ def word_to_response(word_row: models.Word) -> dict:
         "memory_trick": word_row.memory_trick,
         "is_phrase": is_phrase,
         "word_breakdown": word_breakdown,
+        "origin_language": word_row.origin_language,
+        "literal_meaning": word_row.literal_meaning,
+        "pronunciation_hint": word_row.pronunciation_hint,
     }
 
 
 async def _fetch_phrase_word(lookup_key: str, db: Session) -> models.Word:
-    """Explain a multi-word phrase using AI, falling back to individual dictionary lookups."""
+    """Explain any phrase, Latin expression, or foreign word using AI, Wiktionary, Wikipedia, and dictionary lookups."""
     overall_meaning = None
     plain_meaning = None
     examples = []
     memory_trick = None
     breakdown = []
+    origin_language = None
+    literal_meaning = None
+    pronunciation_hint = None
+    phrase_meanings = []
 
     try:
         phrase_data = explain_phrase(lookup_key)
@@ -183,11 +203,36 @@ async def _fetch_phrase_word(lookup_key: str, db: Session) -> models.Word:
         examples = phrase_data["examples"]
         memory_trick = phrase_data["memory_trick"]
         breakdown = phrase_data["word_breakdown"]
+        origin_language = phrase_data.get("origin_language")
+        literal_meaning = phrase_data.get("literal_meaning")
+        pronunciation_hint = phrase_data.get("pronunciation_hint")
     except RuntimeError as exc:
         print(f"[AI] Phrase explain fallback for '{lookup_key}': {exc}")
 
-    # Fallback: look up each distinct word from the dictionary API
-    if not breakdown:
+    # Fallback 1: Wiktionary REST API (great for Latin phrases, loanwords, idioms, rare words)
+    if not overall_meaning:
+        wiki_dict = await fetch_wiktionary_fallback(lookup_key)
+        if wiki_dict:
+            phrase_meanings = wiki_dict["meanings"]
+            origin_language = origin_language or wiki_dict.get("origin_language")
+            first_m = phrase_meanings[0]
+            first_d = (first_m.get("definitions") or [{}])[0]
+            overall_meaning = first_d.get("definition")
+            if first_d.get("example") and not examples:
+                examples = [first_d["example"]]
+            plain_meaning = plain_meaning or overall_meaning
+
+    # Fallback 2: Wikipedia REST summary API (great for global expressions, Latin phrases, history/law concepts)
+    if not overall_meaning:
+        wiki_summary = await fetch_wikipedia_fallback(lookup_key)
+        if wiki_summary:
+            overall_meaning = wiki_summary["definition"]
+            plain_meaning = plain_meaning or overall_meaning
+            if wiki_summary.get("description") and not origin_language:
+                origin_language = wiki_summary["description"]
+
+    # Fallback 3: look up each distinct word from the dictionary API (for multi-word phrases)
+    if not breakdown and len(lookup_key.split()) > 1:
         tokens = []
         seen = set()
         for raw in lookup_key.split():
@@ -220,7 +265,7 @@ async def _fetch_phrase_word(lookup_key: str, db: Session) -> models.Word:
     if not overall_meaning and not breakdown:
         raise HTTPException(
             status_code=404,
-            detail=f'No definition found for "{lookup_key}"',
+            detail=f'No definition found for "{lookup_key}" across dictionary, Wiktionary, Wikipedia, or AI.',
         )
 
     if not overall_meaning:
@@ -228,32 +273,36 @@ async def _fetch_phrase_word(lookup_key: str, db: Session) -> models.Word:
             f'{item["word"]}: {item["meaning"]}' for item in breakdown[:3]
         )
 
-    defs = []
-    if examples:
-        for ex in examples:
-            defs.append({"definition": overall_meaning, "example": ex, "synonyms": []})
-    else:
-        defs.append({"definition": overall_meaning, "example": None, "synonyms": []})
+    if not phrase_meanings:
+        defs = []
+        if examples:
+            for ex in examples:
+                defs.append({"definition": overall_meaning, "example": ex, "synonyms": []})
+        else:
+            defs.append({"definition": overall_meaning, "example": None, "synonyms": []})
 
-    phrase_meanings = [
-        {
-            "partOfSpeech": "phrase",
-            "definitions": defs[:2],
-            "synonyms": [],
-        }
-    ]
+        phrase_meanings = [
+            {
+                "partOfSpeech": "phrase" if len(lookup_key.split()) > 1 else "expression",
+                "definitions": defs[:2],
+                "synonyms": [],
+            }
+        ]
 
     word_row = models.Word(
         word=lookup_key,
-        phonetic=None,
+        phonetic=pronunciation_hint,
         meaning=overall_meaning,
-        part_of_speech="phrase",
+        part_of_speech=phrase_meanings[0].get("partOfSpeech") or "phrase",
         audio_url=None,
         meanings_json=json.dumps(phrase_meanings),
         plain_meaning=plain_meaning,
         example=examples[0] if examples else None,
         memory_trick=memory_trick,
         word_breakdown_json=json.dumps(breakdown),
+        origin_language=origin_language,
+        literal_meaning=literal_meaning,
+        pronunciation_hint=pronunciation_hint,
     )
     db.add(word_row)
     db.commit()
@@ -269,10 +318,7 @@ async def fetch_and_cache_word(lookup_key: str, db: Session, with_ai: bool = Tru
     try:
         entry = await fetch_word(lookup_key)
     except httpx.HTTPError:
-        raise HTTPException(
-            status_code=502,
-            detail="Could not reach the dictionary service. Please try again.",
-        )
+        entry = None
 
     if entry is None:
         return await _fetch_phrase_word(lookup_key, db)
@@ -327,7 +373,7 @@ def read_root():
 
 @app.get("/api/word/{word}", response_model=schemas.WordResponse)
 async def get_word(word: str, db: Session = Depends(get_db)):
-    lookup_key = word.strip().lower()
+    lookup_key = word.strip().strip(".,!?;:\"'").lower()
     if not lookup_key:
         raise HTTPException(status_code=400, detail="Please enter a word to search.")
 
@@ -717,6 +763,42 @@ def get_my_progress(db: Session = Depends(get_db)):
         {k: v for k, v in item.items() if k != "sort_key"} for item in feed[:20]
     ]
 
+    # Speech overview & detailed recent feedback for /progress
+    speech_scores = [s.score for s in all_speeches]
+    total_speeches = len(all_speeches)
+    average_score = round(sum(speech_scores) / total_speeches) if total_speeches > 0 else 0
+    latest_score = speech_scores[0] if total_speeches > 0 else None
+    score_delta = (
+        speech_scores[0] - speech_scores[1] if total_speeches >= 2 else None
+    )
+
+    recent_speeches = []
+    for s in all_speeches[:8]:
+        try:
+            lacks_list = json.loads(s.lacks_json or "[]")
+        except json.JSONDecodeError:
+            lacks_list = []
+        try:
+            plan_list = json.loads(s.tomorrow_plan_json or "[]")
+        except json.JSONDecodeError:
+            plan_list = []
+        recent_speeches.append(
+            {
+                "id": s.id,
+                "topic": s.topic,
+                "practiced_on": s.practiced_on,
+                "score": s.score,
+                "clarity_score": s.clarity_score or 0,
+                "grammar_score": s.grammar_score or 0,
+                "fluency_score": s.fluency_score or 0,
+                "vocabulary_score": s.vocabulary_score or 0,
+                "score_reason": s.score_reason or "",
+                "top_lack": str(lacks_list[0]).strip() if lacks_list else "",
+                "next_action": str(plan_list[0]).strip() if plan_list else "",
+                "progress_vs_previous": s.progress_vs_previous or "",
+            }
+        )
+
     return {
         "today": today_str,
         "today_summary": {
@@ -738,17 +820,26 @@ def get_my_progress(db: Session = Depends(get_db)):
         },
         "daily_breakdown": daily_breakdown,
         "recent_activity": recent_activity,
+        "speech_overview": {
+            "total_speeches": total_speeches,
+            "average_score": average_score,
+            "latest_score": latest_score,
+            "score_delta": score_delta,
+        },
+        "recent_speeches": recent_speeches,
     }
 
 
 def get_excluded_words(db: Session, extra: str = "") -> set[str]:
-    """Collect every word the user has searched, cached, or saved."""
+    """Collect every word the user has searched, cached, saved, or already received as a random topic."""
     excluded = set()
     for row in db.query(models.SearchHistory.word).all():
         excluded.add(row[0].strip().lower())
     for row in db.query(models.Word.word).all():
         excluded.add(row[0].strip().lower())
     for row in db.query(models.DeckCard.word).all():
+        excluded.add(row[0].strip().lower())
+    for row in db.query(models.RandomTopicHistory.topic_key).all():
         excluded.add(row[0].strip().lower())
     for token in extra.split(","):
         cleaned = token.strip().lower()
@@ -772,9 +863,9 @@ def get_random_topics(
     if ai_first:
         try:
             generated = generate_random_topic(excluded, level=level)
-            topics.append(generated)
-            excluded.add(generated["topic"].lower())
-            excluded.add(generated["search_word"].lower())
+            if generated["topic"].lower() not in excluded:
+                topics.append(generated)
+                excluded.add(generated["topic"].lower())
         except Exception as exc:
             print(f"[AI] ai_first random topic failed, falling back: {exc}")
 
@@ -782,18 +873,18 @@ def get_random_topics(
     if remaining > 0:
         topics.extend(pick_unseen_topics(excluded, count=remaining))
 
-    # If the user has explored almost the entire curated list, ask Groq to fill in extra topics
+    # If the curated list is exhausted, ask Groq to generate fresh unique topics
     if len(topics) < safe_count:
         local_excluded = set(excluded)
         for item in topics:
             local_excluded.add(item["topic"].lower())
-            local_excluded.add(item["search_word"].lower())
         while len(topics) < safe_count:
             try:
                 generated = generate_random_topic(local_excluded, level=level)
+                if generated["topic"].lower() in local_excluded:
+                    break
                 topics.append(generated)
                 local_excluded.add(generated["topic"].lower())
-                local_excluded.add(generated["search_word"].lower())
             except Exception as exc:
                 print(f"[AI] Could not generate extra random topic: {exc}")
                 break
@@ -801,7 +892,7 @@ def get_random_topics(
     if not topics:
         raise HTTPException(
             status_code=404,
-            detail="Could not find any new unvisited topics right now.",
+            detail="Could not find any new unvisited topics right now. Try again in a moment.",
         )
 
     return topics
@@ -823,6 +914,104 @@ def create_ai_random_topic(
         raise HTTPException(status_code=503, detail=str(exc))
 
 
+@app.get("/api/random-topics/history", response_model=list[schemas.RandomTopicHistoryItem])
+def get_random_topic_history(limit: int = 100, db: Session = Depends(get_db)):
+    safe_limit = max(1, min(limit, 200))
+    rows = (
+        db.query(models.RandomTopicHistory)
+        .order_by(models.RandomTopicHistory.created_at.desc(), models.RandomTopicHistory.id.desc())
+        .limit(safe_limit)
+        .all()
+    )
+    recorded_topics = {
+        row[0].strip().lower()
+        for row in db.query(models.SpeechSession.topic).all()
+        if row[0]
+    }
+    return [
+        {
+            "id": r.id,
+            "topic": r.topic,
+            "search_word": r.search_word,
+            "kind": r.kind,
+            "prompt": r.prompt,
+            "level": r.level,
+            "recorded": bool(r.recorded) or r.topic_key in recorded_topics,
+            "created_on": r.created_on,
+            "created_at": r.created_at,
+        }
+        for r in rows
+    ]
+
+
+@app.post("/api/random-topics/history", response_model=schemas.RandomTopicHistoryItem)
+def save_random_topic_history(
+    payload: schemas.RandomTopicHistoryCreate,
+    db: Session = Depends(get_db),
+):
+    topic = payload.topic.strip()
+    if not topic:
+        raise HTTPException(status_code=400, detail="Topic cannot be empty.")
+    topic_key = topic.lower()
+
+    existing = (
+        db.query(models.RandomTopicHistory)
+        .filter(models.RandomTopicHistory.topic_key == topic_key)
+        .first()
+    )
+    if existing:
+        return {
+            "id": existing.id,
+            "topic": existing.topic,
+            "search_word": existing.search_word,
+            "kind": existing.kind,
+            "prompt": existing.prompt,
+            "level": existing.level,
+            "recorded": bool(existing.recorded),
+            "created_on": existing.created_on,
+            "created_at": existing.created_at,
+        }
+
+    row = models.RandomTopicHistory(
+        topic_key=topic_key,
+        topic=topic,
+        search_word=payload.search_word.strip() or topic,
+        kind=payload.kind.strip() or "Word",
+        prompt=payload.prompt.strip() or f'Speak about "{topic}".',
+        level=payload.level.strip() or "advanced",
+        recorded=0,
+        created_on=date.today().isoformat(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id,
+        "topic": row.topic,
+        "search_word": row.search_word,
+        "kind": row.kind,
+        "prompt": row.prompt,
+        "level": row.level,
+        "recorded": bool(row.recorded),
+        "created_on": row.created_on,
+        "created_at": row.created_at,
+    }
+
+
+@app.delete("/api/random-topics/history/{topic_id}")
+def delete_random_topic_history_item(topic_id: int, db: Session = Depends(get_db)):
+    row = (
+        db.query(models.RandomTopicHistory)
+        .filter(models.RandomTopicHistory.id == topic_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Topic history item not found.")
+    db.delete(row)
+    db.commit()
+    return {"message": "Topic removed from history"}
+
+
 def _serialize_speech(row: models.SpeechSession) -> dict:
     def _load(raw: str):
         try:
@@ -839,12 +1028,18 @@ def _serialize_speech(row: models.SpeechSession) -> dict:
         "summary": row.summary or "",
         "corrections": _load(row.corrections_json),
         "filler_words": _load(row.filler_words_json),
+        "unclear_words": _load(row.unclear_words_json),
         "vocabulary_gaps": _load(row.vocabulary_gaps_json),
         "strengths": _load(row.strengths_json),
         "lacks": _load(row.lacks_json),
         "tomorrow_plan": _load(row.tomorrow_plan_json),
         "progress_vs_previous": row.progress_vs_previous,
         "score": row.score,
+        "clarity_score": row.clarity_score or 0,
+        "grammar_score": row.grammar_score or 0,
+        "fluency_score": row.fluency_score or 0,
+        "vocabulary_score": row.vocabulary_score or 0,
+        "score_reason": row.score_reason or "",
         "practiced_on": row.practiced_on,
         "created_at": row.created_at,
     }
@@ -888,6 +1083,7 @@ def analyze_and_save_speech(
             transcript=transcript,
             duration_seconds=max(0, payload.duration_seconds),
             previous_session=prev_dict,
+            unclear_words=payload.unclear_words,
         )
     except RuntimeError as exc:
         status = 503 if "missing" in str(exc).lower() else 502
@@ -901,15 +1097,30 @@ def analyze_and_save_speech(
         summary=feedback["summary"],
         corrections_json=json.dumps(feedback["corrections"]),
         filler_words_json=json.dumps(feedback["filler_words"]),
+        unclear_words_json=json.dumps(feedback["unclear_words"]),
         vocabulary_gaps_json=json.dumps(feedback["vocabulary_gaps"]),
         strengths_json=json.dumps(feedback["strengths"]),
         lacks_json=json.dumps(feedback["lacks"]),
         tomorrow_plan_json=json.dumps(feedback["tomorrow_plan"]),
         progress_vs_previous=feedback["progress_vs_previous"],
         score=feedback["score"],
+        clarity_score=feedback["clarity_score"],
+        grammar_score=feedback["grammar_score"],
+        fluency_score=feedback["fluency_score"],
+        vocabulary_score=feedback["vocabulary_score"],
+        score_reason=feedback["score_reason"],
         practiced_on=date.today().isoformat(),
     )
     db.add(row)
+
+    # Mark matching random topic history item as recorded
+    topic_hist = (
+        db.query(models.RandomTopicHistory)
+        .filter(models.RandomTopicHistory.topic_key == topic.lower())
+        .first()
+    )
+    if topic_hist:
+        topic_hist.recorded = 1
 
     # Also mark today as an active study day for the streak
     today_str = date.today().isoformat()
