@@ -155,28 +155,46 @@ def explain_phrase(phrase: str) -> dict:
 
 
 TOPIC_THEMES = [
-    "philosophy and ethics",
-    "human psychology and emotion",
-    "diplomacy, law, and debate",
-    "literature, storytelling, and rhetoric",
-    "history and civilization",
-    "science, nature, and observation",
-    "art, music, and aesthetics",
-    "everyday wisdom and refined idioms",
-    "leadership, strategy, and decision-making",
-    "culture, travel, and world loanwords (Latin/French/German)",
+    "clarity of thought and sharp focus",
+    "curiosity, wonder, and learning",
+    "honest communication and persuasion",
+    "human psychology and inner calm",
+    "wise judgment and decision-making",
+    "resilience, patience, and self-control",
+    "storytelling, memory, and expression",
+    "nature, beauty, and careful observation",
+    "character, kindness, and integrity",
+    "creativity, discovery, and fresh perspective",
 ]
 
 
 def generate_random_topic(excluded: set[str], level: str = "advanced") -> dict:
-    """Ask Groq for one fresh uncommon word or phrase, retrying up to 3 times if repeated."""
+    """Ask Groq for one fresh, clear-minded English word (~85%) or occasional English idiom (~15%), avoiding Latin phrases."""
     import random
 
-    level_guide = {
-        "intermediate": "useful intermediate-level (B2) vocabulary or a practical idiom",
-        "ielts": "strong academic/IELTS Band 7-8 vocabulary or a crisp formal phrase",
-        "advanced": "distinctive, higher-standard literary or precise vocabulary (C1-C2), refined idiom, or classic Latin/world expression",
-    }.get(level.lower(), "distinctive, higher-standard vocabulary or a refined idiom")
+    want_phrase = random.random() < 0.15
+
+    if want_phrase:
+        level_guide = {
+            "intermediate": "practical, natural English idiom (2 to 4 words)",
+            "ielts": "crisp academic or formal English expression (2 to 4 words)",
+            "advanced": "vivid, refined English idiom (2 to 4 words)",
+        }.get(level.lower(), "refined English idiom (2 to 4 words)")
+        type_instruction = (
+            f"Suggest ONE {level_guide} related to {{theme}}.\n"
+            'Set "kind" to "Phrase".\n'
+        )
+    else:
+        level_guide = {
+            "intermediate": "single useful, expressive intermediate-level (B2) English word",
+            "ielts": "single strong academic or IELTS Band 7-8 English word",
+            "advanced": "single distinctive, meaningful, clear-minded English word (C1-C2) that curious readers love to discover",
+        }.get(level.lower(), "single distinctive, meaningful English word")
+        type_instruction = (
+            f"Suggest ONE {level_guide} related to {{theme}}.\n"
+            'It MUST be ONE single English word (no spaces, no hyphens unless standard).\n'
+            'Set "kind" to "Word".\n'
+        )
 
     normalized_excluded = {w.strip().lower() for w in excluded if w and w.strip()}
     last_error = "AI topic response was missing required fields."
@@ -184,27 +202,31 @@ def generate_random_topic(excluded: set[str], level: str = "advanced") -> dict:
     for attempt in range(3):
         theme = random.choice(TOPIC_THEMES)
         avoid_list = sorted(normalized_excluded)
-        # Prioritize most-varied sample up to 80 items so AI does not repeat older picks
         if len(avoid_list) > 80:
             avoid_list = random.sample(avoid_list, 80)
         avoid_sample = ", ".join(avoid_list) or "none"
 
         prompt = (
-            f"Suggest ONE {level_guide} related to {theme} that most learners do not use every day.\n"
-            "STRICTLY avoid common everyday words like courage, drive, happy, spark, honest, calm, focus, thrive, or journey.\n"
-            f"You MUST NOT pick any word or phrase from this forbidden list: {avoid_sample}\n\n"
-            "Return ONLY valid JSON with no preamble or code fences, using exactly these four string keys:\n"
-            '- "topic": the word or refined phrase (1 to 4 words).\n'
-            '- "search_word": one single searchable word or the exact phrase.\n'
-            '- "kind": either "Word" or "Phrase".\n'
-            '- "prompt": one thought-provoking speaking question under 18 words using the topic.'
+            type_instruction.format(theme=theme)
+            + "STRICTLY DO NOT suggest Latin phrases (no carpe diem, quid pro quo, status quo, ad hoc, tabula rasa, de facto, etc.) or foreign phrases.\n"
+            + "STRICTLY avoid plain everyday words like courage, drive, happy, spark, honest, calm, focus, thrive, or journey.\n"
+            + f"You MUST NOT pick any word or phrase from this forbidden list: {avoid_sample}\n\n"
+            + "Return ONLY valid JSON with no preamble or code fences, using exactly these four string keys:\n"
+            + '- "topic": the single English word (or short English phrase if requested).\n'
+            + '- "search_word": the exact word (or phrase).\n'
+            + '- "kind": either "Word" or "Phrase".\n'
+            + '- "prompt": one clear, thoughtful speaking question under 18 words using the topic.'
         )
 
         parsed = _call_groq_json(prompt, max_tokens=170, temperature=0.95)
         topic = str(parsed.get("topic", "")).strip()
         search_word_raw = str(parsed.get("search_word", "")).strip()
         search_word = search_word_raw or topic
-        kind = "Phrase" if str(parsed.get("kind", "")).strip().lower() == "phrase" else "Word"
+        # Enforce single-word preference if we asked for a Word
+        if not want_phrase and len(topic.split()) > 1:
+            last_error = f"AI returned a multi-word phrase ('{topic}') when a single word was requested."
+            continue
+        kind = "Phrase" if len(topic.split()) > 1 else "Word"
         speaking_prompt = str(parsed.get("prompt", "")).strip()
 
         if not topic or not speaking_prompt:
@@ -216,7 +238,7 @@ def generate_random_topic(excluded: set[str], level: str = "advanced") -> dict:
             last_error = f"AI suggested an already visited topic ('{topic}')."
             continue
 
-        print(f"[AI] Generated random topic '{topic}' (level={level}, attempt={attempt + 1})")
+        print(f"[AI] Generated random topic '{topic}' (kind={kind}, level={level}, attempt={attempt + 1})")
         return {
             "topic": topic,
             "search_word": search_word,

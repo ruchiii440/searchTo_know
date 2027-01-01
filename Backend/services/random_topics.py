@@ -113,44 +113,65 @@ CURATED_TOPICS = [
     {"topic": "vacillate", "search_word": "vacillate", "kind": "Word", "prompt": "What rule helps you stop vacillating on small decisions?"},
     {"topic": "venerable", "search_word": "venerable", "kind": "Word", "prompt": "Describe a venerable tradition worth preserving for future generations."},
     {"topic": "voracious", "search_word": "voracious", "kind": "Word", "prompt": "What subject turns you into a voracious reader?"},
-    # Refined idioms, Latin & world expressions
-    {"topic": "carpe diem", "search_word": "carpe diem", "kind": "Phrase", "prompt": "How do you practice carpe diem without ignoring future plans?"},
-    {"topic": "quid pro quo", "search_word": "quid pro quo", "kind": "Phrase", "prompt": "When is a quid pro quo fair versus questionable?"},
-    {"topic": "status quo", "search_word": "status quo", "kind": "Phrase", "prompt": "Which status quo in education deserves a thoughtful rethink?"},
-    {"topic": "ad hoc", "search_word": "ad hoc", "kind": "Phrase", "prompt": "When does an ad hoc solution outperform a rigid rulebook?"},
-    {"topic": "tabula rasa", "search_word": "tabula rasa", "kind": "Phrase", "prompt": "Do people ever truly start with a tabula rasa?"},
-    {"topic": "persona non grata", "search_word": "persona non grata", "kind": "Phrase", "prompt": "How can someone rebuild trust after feeling unwelcome?"},
-    {"topic": "magnum opus", "search_word": "magnum opus", "kind": "Phrase", "prompt": "Which creator's magnum opus inspires your own ambition?"},
-    {"topic": "de facto", "search_word": "de facto", "kind": "Phrase", "prompt": "Name a de facto rule that everyone follows even without a law."},
-    {"topic": "mea culpa", "search_word": "mea culpa", "kind": "Phrase", "prompt": "Why does a sincere mea culpa earn respect from others?"},
-    {"topic": "vox populi", "search_word": "vox populi", "kind": "Phrase", "prompt": "When is vox populi wise, and when can crowds be misled?"},
-    {"topic": "terra incognita", "search_word": "terra incognita", "kind": "Phrase", "prompt": "What career or skill still feels like terra incognita to you?"},
-    {"topic": "sine qua non", "search_word": "sine qua non", "kind": "Phrase", "prompt": "What is the sine qua non of a healthy friendship?"},
-    {"topic": "cut the Gordian knot", "search_word": "knot", "kind": "Phrase", "prompt": "When did a bold shortcut cut the Gordian knot for you?"},
-    {"topic": "Pyrrhic victory", "search_word": "Pyrrhic victory", "kind": "Phrase", "prompt": "Give an example of a success that felt like a Pyrrhic victory."},
-    {"topic": "throw down the gauntlet", "search_word": "gauntlet", "kind": "Phrase", "prompt": "When did someone's challenge motivate you to step up?"},
-    {"topic": "burn the midnight oil", "search_word": "midnight", "kind": "Phrase", "prompt": "What project was truly worth burning the midnight oil for?"},
-    {"topic": "castles in the air", "search_word": "castle", "kind": "Phrase", "prompt": "How do you turn ambitious plans from castles in the air into reality?"},
+    # Clear-minded, curiosity-driven English words
+    {"topic": "lucid", "search_word": "lucid", "kind": "Word", "prompt": "What habit helps you keep a lucid mind on busy days?"},
+    {"topic": "discerning", "search_word": "discerning", "kind": "Word", "prompt": "How do you become more discerning about what you read?"},
+    {"topic": "astute", "search_word": "astute", "kind": "Word", "prompt": "Share an astute observation someone made that stayed with you."},
+    {"topic": "inquisitive", "search_word": "inquisitive", "kind": "Word", "prompt": "What topic keeps you naturally inquisitive year after year?"},
+    {"topic": "introspective", "search_word": "introspective", "kind": "Word", "prompt": "When does an introspective pause help you make better choices?"},
+    {"topic": "articulate", "search_word": "articulate", "kind": "Word", "prompt": "Who helps you admire truly articulate speaking, and why?"},
+    {"topic": "nuance", "search_word": "nuance", "kind": "Word", "prompt": "Why does nuance disappear in fast online arguments?"},
+    {"topic": "clarity", "search_word": "clarity", "kind": "Word", "prompt": "What gives you sudden clarity when your thoughts feel tangled?"},
+    {"topic": "empathy", "search_word": "empathy", "kind": "Word", "prompt": "How does curiosity strengthen genuine empathy for strangers?"},
+    {"topic": "temperance", "search_word": "temperance", "kind": "Word", "prompt": "Where does temperance make modern life noticeably calmer?"},
+    {"topic": "foresight", "search_word": "foresight", "kind": "Word", "prompt": "Recall a decision where small foresight saved huge trouble."},
+    {"topic": "resourceful", "search_word": "resourceful", "kind": "Word", "prompt": "Tell about a resourceful fix you made with limited tools."},
+    {"topic": "perceptive", "search_word": "perceptive", "kind": "Word", "prompt": "What makes a listener quietly perceptive in a group?"},
+    {"topic": "diligent", "search_word": "diligent", "kind": "Word", "prompt": "Which routine benefits most from steady, diligent attention?"},
+    {"topic": "principled", "search_word": "principled", "kind": "Word", "prompt": "Why is staying principled harder when nobody is watching?"},
+    {"topic": "reflective", "search_word": "reflective", "kind": "Word", "prompt": "How does a reflective evening change the next morning?"},
+    {"topic": "adaptable", "search_word": "adaptable", "kind": "Word", "prompt": "What experience taught you to stay calm and adaptable?"},
+    {"topic": "inventive", "search_word": "inventive", "kind": "Word", "prompt": "What makes constraints spark more inventive ideas?"},
+    {"topic": "coherent", "search_word": "coherent", "kind": "Word", "prompt": "How do you turn scattered notes into one coherent message?"},
+    {"topic": "deliberate", "search_word": "deliberate", "kind": "Word", "prompt": "Which part of your day deserves more deliberate effort?"},
+    {"topic": "insightful", "search_word": "insightful", "kind": "Word", "prompt": "Share the most insightful question a mentor ever asked you."},
+    {"topic": "steadfast", "search_word": "steadfast", "kind": "Word", "prompt": "What helps a person stay steadfast when progress feels slow?"},
+    {"topic": "measured", "search_word": "measured", "kind": "Word", "prompt": "When is a measured response wiser than an instant reaction?"},
+    {"topic": "contemplate", "search_word": "contemplate", "kind": "Word", "prompt": "What big question do you like to contemplate while walking?"},
+    {"topic": "elucidate", "search_word": "elucidate", "kind": "Word", "prompt": "Which complex idea do you wish someone could elucidate simply?"},
+    # Small set of classic English idioms (used sparingly alongside mostly single words)
     {"topic": "read between the lines", "search_word": "lines", "kind": "Phrase", "prompt": "Tell about a moment when reading between the lines mattered."},
     {"topic": "the elephant in the room", "search_word": "elephant", "kind": "Phrase", "prompt": "Why is it so hard to address the elephant in the room?"},
-    {"topic": "keep your powder dry", "search_word": "powder", "kind": "Phrase", "prompt": "When is patience better than acting immediately?"},
-    {"topic": "cross the Rubicon", "search_word": "cross the Rubicon", "kind": "Phrase", "prompt": "What decision felt like crossing the Rubicon with no turning back?"},
-    {"topic": "a flash in the pan", "search_word": "flash", "kind": "Phrase", "prompt": "Which trend turned out to be just a flash in the pan?"},
+    {"topic": "burn the midnight oil", "search_word": "midnight", "kind": "Phrase", "prompt": "What project was truly worth burning the midnight oil for?"},
     {"topic": "weather the storm", "search_word": "storm", "kind": "Phrase", "prompt": "What mindset helps people weather the storm during tough seasons?"},
-    {"topic": "schadenfreude", "search_word": "schadenfreude", "kind": "Word", "prompt": "Why do people sometimes feel schadenfreude despite wanting to be kind?"},
-    {"topic": "savoir-faire", "search_word": "savoir-faire", "kind": "Phrase", "prompt": "Describe someone whose quiet savoir-faire handles any awkward moment."},
-    {"topic": "joie de vivre", "search_word": "joie de vivre", "kind": "Phrase", "prompt": "What simple ritual brings joie de vivre into your week?"},
-    {"topic": "noblesse oblige", "search_word": "noblesse oblige", "kind": "Phrase", "prompt": "Does success come with a duty similar to noblesse oblige?"},
+    {"topic": "castles in the air", "search_word": "castle", "kind": "Phrase", "prompt": "How do you turn ambitious plans from castles in the air into reality?"},
+    {"topic": "a flash in the pan", "search_word": "flash", "kind": "Phrase", "prompt": "Which trend turned out to be just a flash in the pan?"},
+    {"topic": "throw down the gauntlet", "search_word": "gauntlet", "kind": "Phrase", "prompt": "When did someone's challenge motivate you to step up?"},
+    {"topic": "keep your powder dry", "search_word": "powder", "kind": "Phrase", "prompt": "When is patience better than acting immediately?"},
 ]
 
 
 def pick_unseen_topics(excluded: set[str], count: int = 8) -> list[dict]:
-    """Return up to `count` shuffled topics not present in `excluded`."""
+    """Return up to `count` unseen topics, strongly favoring single English words (at most 1 phrase per batch)."""
     normalized = {w.strip().lower() for w in excluded if w and w.strip()}
     available = [
         item
         for item in CURATED_TOPICS
         if item["topic"].lower() not in normalized
     ]
-    random.shuffle(available)
-    return available[:count]
+    words = [item for item in available if item.get("kind") == "Word"]
+    phrases = [item for item in available if item.get("kind") != "Word"]
+    random.shuffle(words)
+    random.shuffle(phrases)
+
+    # Return mostly words (at most 1 phrase when enough words exist), keeping a word first
+    max_phrases = 1 if len(words) >= max(1, count - 1) else max(0, count - len(words))
+    selected = words[: count - min(len(phrases), max_phrases)]
+    if phrases and len(selected) < count:
+        # Place the single occasional phrase randomly after index 0 so the first pick is usually a Word
+        selected.extend(phrases[: min(len(phrases), count - len(selected))])
+
+    if len(selected) > 1 and selected[0].get("kind") != "Word":
+        random.shuffle(selected)
+
+    return selected[:count]

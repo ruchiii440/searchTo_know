@@ -13,6 +13,7 @@ const SHUFFLE_INTERVAL_MS = 85;
 const SHUFFLE_DURATION_MS = 1600;
 const TIMER_TOTAL_SECONDS = 10 * 60; // 10 minutes
 const SEEN_BACKUP_KEY = "stk_seen_topics";
+const HISTORY_BACKUP_KEY = "stk_topic_history";
 const ORIGINAL_TITLE = "Search To Know";
 
 const LEVELS = [
@@ -39,6 +40,45 @@ function saveSeenBackup(list) {
   } catch {
     // ignore storage quota errors
   }
+}
+
+function loadHistoryBackup() {
+  try {
+    const raw = localStorage.getItem(HISTORY_BACKUP_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHistoryBackup(list) {
+  try {
+    localStorage.setItem(HISTORY_BACKUP_KEY, JSON.stringify(list.slice(0, 150)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function mergeHistory(serverRows, localRows) {
+  const byKey = new Map();
+  // Seed with local backup first, then let server rows supply authoritative IDs/flags
+  for (const item of localRows || []) {
+    const key = (item?.topic || "").trim().toLowerCase();
+    if (!key) continue;
+    byKey.set(key, item);
+  }
+  for (const item of serverRows || []) {
+    const key = (item?.topic || "").trim().toLowerCase();
+    if (!key) continue;
+    const existing = byKey.get(key);
+    byKey.set(key, {
+      ...existing,
+      ...item,
+      recorded: Boolean(item.recorded || existing?.recorded),
+    });
+  }
+  return Array.from(byKey.values());
 }
 
 function shuffleList(items) {
@@ -109,7 +149,8 @@ export default function SpinPage() {
   const [showCoach, setShowCoach] = useState(false);
   const [autoStartCoach, setAutoStartCoach] = useState(false);
 
-  const [topicHistory, setTopicHistory] = useState([]);
+  const [topicHistory, setTopicHistory] = useState(loadHistoryBackup);
+  const [historyFilter, setHistoryFilter] = useState("all");
   const [historyLoading, setHistoryLoading] = useState(true);
 
   const seenRef = useRef(loadSeenBackup());
@@ -169,15 +210,19 @@ export default function SpinPage() {
     }
   }, []);
 
-  // Load saved random topic history on mount so topics never repeat even across refreshes
+  // Load saved random topic history on mount so topics never repeat or vanish across refreshes
   useEffect(() => {
     async function loadHistory() {
+      const localRows = loadHistoryBackup();
+      localRows.forEach((row) => rememberSeen(row.topic));
       try {
         const rows = await getRandomTopicHistory(100);
-        setTopicHistory(rows);
-        rows.forEach((row) => rememberSeen(row.topic));
+        const merged = mergeHistory(rows, localRows);
+        setTopicHistory(merged);
+        saveHistoryBackup(merged);
+        merged.forEach((row) => rememberSeen(row.topic));
       } catch {
-        // Keep local backup seen list if backend is temporarily unreachable
+        // Keep local backup history if backend is temporarily unreachable
       } finally {
         setHistoryLoading(false);
       }
@@ -262,14 +307,16 @@ export default function SpinPage() {
         const withoutDup = prev.filter(
           (item) => item.topic.toLowerCase() !== saved.topic.toLowerCase()
         );
-        return [saved, ...withoutDup];
+        const next = [saved, ...withoutDup];
+        saveHistoryBackup(next);
+        return next;
       });
     } catch {
-      // Even if saving fails temporarily, local seen backup prevents immediate repeat
+      // Save locally so forgotten/unrecorded words still stay listed below across refreshes
       setTopicHistory((prev) => {
         const key = chosen.topic.toLowerCase();
         if (prev.some((item) => item.topic.toLowerCase() === key)) return prev;
-        return [
+        const next = [
           {
             id: `local-${Date.now()}`,
             topic: chosen.topic,
@@ -282,6 +329,8 @@ export default function SpinPage() {
           },
           ...prev,
         ];
+        saveHistoryBackup(next);
+        return next;
       });
     }
   }
@@ -393,21 +442,31 @@ export default function SpinPage() {
 
   function handleSpeechAnalyzed(finishedTopic) {
     const key = (finishedTopic || "").trim().toLowerCase();
-    setTopicHistory((prev) =>
-      prev.map((item) =>
+    setTopicHistory((prev) => {
+      const next = prev.map((item) =>
         item.topic.toLowerCase() === key ? { ...item, recorded: true } : item
-      )
-    );
+      );
+      saveHistoryBackup(next);
+      return next;
+    });
   }
 
   async function handleDeleteHistoryItem(item) {
     if (String(item.id).startsWith("local-")) {
-      setTopicHistory((prev) => prev.filter((row) => row.id !== item.id));
+      setTopicHistory((prev) => {
+        const next = prev.filter((row) => row.id !== item.id);
+        saveHistoryBackup(next);
+        return next;
+      });
       return;
     }
     try {
       await deleteRandomTopicHistory(item.id);
-      setTopicHistory((prev) => prev.filter((row) => row.id !== item.id));
+      setTopicHistory((prev) => {
+        const next = prev.filter((row) => row.id !== item.id);
+        saveHistoryBackup(next);
+        return next;
+      });
     } catch (err) {
       setError(err.message);
     }
@@ -420,6 +479,13 @@ export default function SpinPage() {
 
   const timerProgress =
     secondsLeft !== null ? Math.round((secondsLeft / TIMER_TOTAL_SECONDS) * 100) : 0;
+
+  const pendingCount = topicHistory.filter((item) => !item.recorded).length;
+  const filteredHistory = topicHistory.filter((item) => {
+    if (historyFilter === "pending") return !item.recorded;
+    if (historyFilter === "recorded") return item.recorded;
+    return true;
+  });
 
   return (
     <div className="topic-page aura-section aura-violet">
@@ -577,23 +643,60 @@ export default function SpinPage() {
         <section className="glass-card panel-pad topic-history-card fade-rise">
           <div className="section-row">
             <div className="topic-history-heading">
-              <p className="eyebrow">Never lose a topic</p>
+              <p className="eyebrow">Never lose a word</p>
               <h2>Random topic history</h2>
             </div>
-            <span className="meta-pill tint-violet">
-              {topicHistory.length} unique {topicHistory.length === 1 ? "topic" : "topics"}
-            </span>
+            <div className="tag-list">
+              {pendingCount > 0 && (
+                <span className="meta-pill tint-blush">
+                  {pendingCount} waiting to record
+                </span>
+              )}
+              <span className="meta-pill tint-violet">
+                {topicHistory.length} unique {topicHistory.length === 1 ? "topic" : "topics"}
+              </span>
+            </div>
           </div>
 
-          {historyLoading ? (
+          {topicHistory.length > 0 && (
+            <div className="level-row" role="group" aria-label="Filter topic history">
+              <button
+                type="button"
+                className={`level-pill${historyFilter === "all" ? " is-active" : ""}`}
+                onClick={() => setHistoryFilter("all")}
+              >
+                All ({topicHistory.length})
+              </button>
+              <button
+                type="button"
+                className={`level-pill${historyFilter === "pending" ? " is-active" : ""}`}
+                onClick={() => setHistoryFilter("pending")}
+              >
+                Not recorded ({pendingCount})
+              </button>
+              <button
+                type="button"
+                className={`level-pill${historyFilter === "recorded" ? " is-active" : ""}`}
+                onClick={() => setHistoryFilter("recorded")}
+              >
+                Recorded ({topicHistory.length - pendingCount})
+              </button>
+            </div>
+          )}
+
+          {historyLoading && topicHistory.length === 0 ? (
             <p className="muted">Loading your topic history...</p>
-          ) : topicHistory.length === 0 ? (
+          ) : filteredHistory.length === 0 ? (
             <p className="muted">
-              Your past random topics will appear here so you can always come back and record them later.
+              {historyFilter === "pending"
+                ? "Every word in your history has been recorded. Great work."
+                : historyFilter === "recorded"
+                  ? "No recorded speeches yet. Click Record this word on any topic to begin."
+                  : "Your past random words will appear here so you can come back and record them anytime."}
             </p>
           ) : (
             <ul className="topic-history-list">
-              {topicHistory.map((item) => (
+              {filteredHistory.map((item) => (
                 <li key={item.id} className="topic-history-item">
                   <div className="topic-history-main">
                     <div className="topic-history-title-row">
@@ -615,7 +718,7 @@ export default function SpinPage() {
                       className="btn btn-primary btn-compact"
                       onClick={() => handleRecordPreviousTopic(item)}
                     >
-                      {item.recorded ? "Record again" : "Start recording"}
+                      {item.recorded ? "Record again" : "Record this word"}
                     </button>
                     <Link
                       to={`/search?q=${encodeURIComponent(item.topic)}`}
